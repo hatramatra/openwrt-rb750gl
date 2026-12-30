@@ -13,11 +13,12 @@ nav a:hover,nav a:focus{background:#123346}code{overflow-wrap:anywhere}
 </style>
 <header>UNOFFICIAL TEST BUILD &nbsp; / &nbsp; 25.12.7-r1</header>
 <h1>OpenWrt for the<br>MikroTik RB750GL</h1>
-<p>Five gigabit ports, VLANs, optional WireGuard and LuCI over HTTPS. This project targets the AR7242 board with 64 MiB Samsung NAND, ID <code>ec:76</code>.</p>
-<p><strong>Start with a RAM boot.</strong> Verify the physical model and NAND before installation. A clean NAND installation erases the existing system. Never force an upgrade from 19.07.</p>
+<p>Try OpenWrt on your five-port router over TFTP. It runs in RAM so you can test the ports and explore LuCI without replacing the installed system.</p>
+<p><strong>Check the case label for RB750GL.</strong> The installer supports 64 MiB Samsung NAND with ID <code>ec:76</code>. Verify the chip during the RAM boot. Installing to NAND erases the existing system. Never upgrade directly from OpenWrt 19.07.</p>
 <nav><a href="https://github.com/hatramatra/openwrt-rb750gl/blob/main/INSTALL.md">Installation guide</a>
-<a href="https://github.com/hatramatra/openwrt-rb750gl/releases/tag/25.12.7-r1">Release files</a></nav>
-<h2>Kernel packages</h2>
-<p>The firmware includes the public key for the <a href="kmods/25.12.7-r1/packages.adb">signed APK index</a>. Use <code>apk update</code> on this build. The release includes an offline mirror of all 1,056 kernel packages.</p>
+<a href="https://github.com/hatramatra/openwrt-rb750gl/releases">Check for firmware releases</a></nav>
+<h2>Install kernel packages online</h2>
+<p>This build already includes the feed address and verification key. With the router online, run <code>apk update</code> or use <strong>System → Software</strong> in LuCI.</p>
+<p><a href="https://github.com/hatramatra/openwrt-rb750gl/blob/main/INSTALL.md#install-packages">Package instructions</a> · <a href="kmods/25.12.7-r1/packages.adb">Signed APK index</a></p>
 <p><a href="https://github.com/hatramatra/openwrt-rb750gl">Source and test notes</a> · <a href="https://github.com/hatramatra/openwrt-rb750gl/issues">Report an issue</a></p>
 </html>

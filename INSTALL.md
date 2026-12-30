@@ -1,18 +1,27 @@
-# RB750GL installation and recovery
+# Install OpenWrt on a MikroTik RB750GL
 
-## Get the right files
+**Check the case label first.** Use these images only on an **RB750GL**. The model reported by a booted image comes from its device tree and cannot confirm the physical model.
 
-Download the assets from the [25.12.7-r1 prerelease](https://github.com/hatramatra/openwrt-rb750gl/releases/tag/25.12.7-r1). The automatic GitHub source archives are for developers.
+- **First time or coming from OpenWrt 19.07?** [Get the files](#get-the-files), then [try OpenWrt in RAM](#try-openwrt-in-ram). You can stop there without replacing the installed system.
+- **Already running this 25.12.7 community port?** [Verify the download](#get-the-files), then [upgrade in place](#upgrade-an-existing-community-installation).
+- **Already installed?** [Install packages](#install-packages) directly from the configured feeds.
 
-| File | Purpose |
+## Get the files
+
+Open [GitHub Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) and expand **Assets** for `25.12.7-r1`. If the files below are missing, wait for the firmware assets or [build from source](BUILD.md). GitHub's automatic source archives cannot be flashed.
+
+| Download | When to use it |
 | --- | --- |
-| `rb750gl-25.12.7-r1-initramfs-kernel.bin` | RouterBOOT BOOTP/TFTP RAM boot only |
-| `rb750gl-25.12.7-r1-sysupgrade.bin` | NAND installation from RAM or native upgrade |
-| `check-nand.sh` | Read-only check on this port |
-| `rb750gl-25.12.7-r1-kmods.tar.gz` | Optional offline kernel and WireGuard feed |
-| `SHA256SUMS`, `SHA256SUMS.asc` | File integrity and release signature |
+| `rb750gl-25.12.7-r1-initramfs-kernel.bin` | First boot over Ethernet. Runs in RAM. |
+| `rb750gl-25.12.7-r1-sysupgrade.bin` | Permanent installation or upgrade. Skip for a RAM-only test. |
+| `check-nand.sh` | Read-only hardware check for this port. |
+| `SHA256SUMS` and `SHA256SUMS.asc` | Verify the downloads. |
 
-Download the [release verification key](release-key.asc). Check the fingerprint independently before trusting it. The project key fingerprint is `AC69 80E9 3381 5AFE E84C 2BDE 1627 BB21 D4B4 080E`. On Linux in a fresh download directory, run the following and require a good signature and an OK for every file you use.
+You can skip the kernel package archive for normal use. Packages are available online.
+
+Save the [release verification key](https://raw.githubusercontent.com/hatramatra/openwrt-rb750gl/main/release-key.asc) as `release-key.asc` in the same directory. Check its fingerprint independently before trusting it. The project key fingerprint is `AC69 80E9 3381 5AFE E84C 2BDE 1627 BB21 D4B4 080E`.
+
+On Linux, verify the signature and checksums from the download directory.
 
 ```sh
 gpg --show-keys --with-fingerprint release-key.asc
@@ -21,71 +30,130 @@ gpgv --keyring "$PWD/release-key.gpg" SHA256SUMS.asc SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
-## Before any write
+Require a good signature and an `OK` for **each file you intend to use**. The last command skips files you did not download.
 
-Verify the physical RB750GL label and the [supported hardware](README.md). Back up your router and download the backup to a separate machine. Keep any credentials private. A configuration archive alone cannot restore NAND or RouterOS. Keep the original rescue images, stable power, serial console and a tested RouterBOOT Ethernet boot method. If you have no recovery plan, limit testing to RAM.
+## Try OpenWrt in RAM
 
-### First install, including OpenWrt 19.07.10
+You need a Linux computer with Ethernet, dnsmasq, Python 3 and a way to select one-time Ethernet boot in RouterBOOT. This procedure uses a serial console at **115200 baud, 8N1** to verify startup. If you cannot confirm the boot and flash checks, stop before installation.
 
-Do **not** run this upgrade on 19.07 itself, even with settings disabled. Its NAND writer expects a different format with spare data. The RAM installer supplies the new YAFFS writer. Never pass the RAM image to sysupgrade.
+### 1. Serve the RAM image from your computer
 
-1. Disconnect upstream and other clients. On an isolated workstation Ethernet interface set 192.168.1.254/24. Connect ether1 and start serial logging at 115200 8N1. In the verified download directory prepare two separate serving roots. Substitute your actual interface name.
+Disconnect the router from other networks. Connect your computer directly to **ether1**. Give the computer's Ethernet interface the static address `192.168.1.254/24`. Use `ip -br link` to find its name. Run the following in the verified download directory, replacing `enxYOURINTERFACE` with that name.
+
+```sh
+ETH=enxYOURINTERFACE
+mkdir -p tftp http
+cp rb750gl-25.12.7-r1-initramfs-kernel.bin tftp/ram.bin
+cp check-nand.sh http/
+sudo dnsmasq -d -i "$ETH" --bind-interfaces -p 0 --bootp-dynamic \
+  --dhcp-range=192.168.1.50,192.168.1.100,4h \
+  --enable-tftp --tftp-root="$PWD/tftp" --dhcp-boot=ram.bin
+```
+
+### 2. Boot on ether1, then move to ether2
+
+Select a one-time Ethernet boot in [RouterBOOT](https://help.mikrotik.com/docs/spaces/ROS/pages/40992878/RouterBOARD) using BOOTP, with NAND on the next boot. On RouterOS the boot device setting is `try-ethernet-once-then-nand`.
+
+Watch for dnsmasq to send `ram.bin` and for the loader banner on serial. A completed transfer alone does not confirm a successful boot. Stop dnsmasq with Ctrl-C and move the cable to **ether2**. Keep the computer's static address. Start the file server on the computer.
+
+```sh
+python3 -m http.server 8750 --bind 192.168.1.254 --directory http
+```
+
+### 3. Check the router
+
+On the **router's serial console**, inspect the boot and download the check script.
+
+```sh
+ubus call system board
+cat /etc/rb750gl-release
+cat /proc/mtd
+dmesg | grep -Ei 'NAND|Hamming|bad eraseblock|RouterBOOT'
+ls /sys/class/ubi
+wget -O /tmp/check-nand.sh http://192.168.1.254:8750/check-nand.sh
+sha256sum /tmp/check-nand.sh
+```
+
+Compare the hash with the verified `check-nand.sh` entry in `SHA256SUMS`. Only if it matches, run `sh /tmp/check-nand.sh`.
+
+| Check | Expected for a RAM boot |
+| --- | --- |
+| Release | RB750GL community build 25.12.7-r1 |
+| NAND | Samsung `ec:76`, 64 MiB, 16 KiB eraseblocks, 512-byte pages, 16-byte spare area |
+| ECC | Hamming RAM self-test passed |
+| Partitions | Protected `booter`, writable `kernel` and `ubi-install` |
+| UBI | No attached `ubi0` device |
+| Check script | `RB750GL NAND driver and partition layout verified.` |
+
+**Stop if a check fails.** A partition named `ubi` instead of `ubi-install` indicates the persistent layout. Factory bad-block positions can vary between units. Save the serial log if the chip differs or there are unexplained errors.
+
+You can now try [LuCI](https://192.168.1.1/) and test LAN ports. **To finish a RAM-only test**, stop the file server, power down and boot from NAND. Changes made in the RAM system disappear on reboot.
+
+## Install to NAND
+
+Continue only from the verified RAM boot above. Have stable power, serial access, an off-device backup from this unit and a tested recovery method. A settings archive alone cannot restore NAND or RouterOS.
+
+**Never run the new image through OpenWrt 19.07's sysupgrade.** Its NAND writer expects a different format. Discarding settings or forcing the upgrade cannot fix that mismatch.
+
+1. On the computer, open a second terminal in the same download directory. Leave the file server running. Copy the verified installation image into the served directory.
 
    ```sh
-   ETH=enxYOURINTERFACE
-   mkdir -p tftp http
-   cp rb750gl-25.12.7-r1-initramfs-kernel.bin tftp/ram.bin
    cp rb750gl-25.12.7-r1-sysupgrade.bin http/upgrade.bin
-   cp check-nand.sh http/
-   sudo dnsmasq -d -i "$ETH" --bind-interfaces -p 0 --bootp-dynamic \
-     --dhcp-range=192.168.1.50,192.168.1.100,4h \
-     --enable-tftp --tftp-root="$PWD/tftp" --dhcp-boot=ram.bin
    ```
 
-2. Select a one-time Ethernet boot in [RouterBOOT](https://help.mikrotik.com/docs/spaces/ROS/pages/40992878/RouterBOARD) with BOOTP, followed by NAND on the next boot. On a working RouterOS installation the corresponding boot device is `try-ethernet-once-then-nand`. Stop dnsmasq after the transfer and loader banner. Move the cable to ether2. Start the workstation HTTP server.
-
-   ```sh
-   python3 -m http.server 8750 --bind 192.168.1.254 --directory http
-   ```
-
-3. Use the RAM system's serial console. Confirm that the boot log is from the new RAM image, not a fallback to NAND. Check serial output for the chip ID, the successful Hamming self-test and any errors. Different units may have different factory bad blocks.
-
-   ```sh
-   ubus call system board
-   cat /etc/rb750gl-release
-   cat /proc/mtd
-   dmesg | grep -Ei 'NAND|Hamming|bad eraseblock|RouterBOOT'
-   ls /sys/class/ubi
-   wget -O /tmp/check-nand.sh http://192.168.1.254:8750/check-nand.sh
-   sha256sum /tmp/check-nand.sh
-   ```
-
-   Compare the hash with the verified `check-nand.sh` entry. Run `sh /tmp/check-nand.sh` only after it matches. Require protected `booter`, `kernel`, and **ubi-install** with UBI detached. If the check fails, stop and save the serial log. A RAM-only test ends here. Power down and remove the boot server to return to the existing NAND installation.
-
-4. To prepare a clean install, fetch the **sysupgrade** file into RAM and compare its hash with the corresponding entry in the signed checksum file.
+2. On the router, download it into RAM and compare the hash with the signed entry for `rb750gl-25.12.7-r1-sysupgrade.bin`.
 
    ```sh
    wget -O /tmp/upgrade.bin http://192.168.1.254:8750/upgrade.bin
    sha256sum /tmp/upgrade.bin
    ```
 
-   After the hash matches, require `sysupgrade -n -T /tmp/upgrade.bin` to succeed. This is a validation only. Never use `-F`.
+3. After the hash matches, run `sysupgrade -n -T /tmp/upgrade.bin`. This checks the image without installing it. Stop on any failure. Never use `-F`.
 
-5. **This next command replaces the installed system and discards existing settings.** Only after all checks pass, from the RAM console, run `sysupgrade -n /tmp/upgrade.bin`. Leave power connected until reboot completes. Stop the HTTP server. Boot NAND with the cable on ether2. Set a password with `passwd` and check [LuCI](https://192.168.1.1/). Expect a new SSH identity and self-signed HTTPS certificate. Reapply settings selectively.
+4. **The following command replaces the installed system and erases its settings.** Run it only when you are ready to write NAND.
 
-### Upgrade from this 25.12.7 port
+   ```sh
+   sysupgrade -n /tmp/upgrade.bin
+   ```
 
-Use the sysupgrade file only. Keep an off-device backup and serial access. Verify your running firmware supports this board and the correct YAFFS ECC mode. The **running** installer controls the write. Earlier experimental builds lack the new preflight, so run the verified `check-nand.sh` separately. NAND boot should show `ubi` instead of `ubi-install`.
+5. Keep power connected. Stop the workstation HTTP server and let the router boot from NAND. Leave the cable on ether2. Set a root password with `passwd` on serial or through [LuCI](https://192.168.1.1/) before connecting ether1 upstream. Expect new SSH host keys and a self-signed HTTPS certificate. Reapply settings selectively.
 
-Transfer the verified sysupgrade file to `/tmp/upgrade.bin` over SSH or the isolated link. Recheck its SHA-256. Run `sysupgrade -T /tmp/upgrade.bin`. Only after validation succeeds, use `sysupgrade /tmp/upgrade.bin` to preserve settings. Keep the existing LAN address in mind. Saved files may include old SSH authorizations and feed overrides. Review these after reboot. Manually installed packages generally need reinstalling.
+## Upgrade an existing community installation
 
-### Recovery
+This path is for an existing RB750GL installation of this 25.12.7 port. Back up your configuration off the router, record installed packages and keep serial access available. The **running firmware** supplies the installer, so run the verified standalone NAND check even if the new image includes one. Expect `ubi` on an installed system.
 
-If NAND fails to boot, stop and save the serial log. Re-enter one-time Ethernet boot and retry only the RAM procedure with a known working image. Inspect flash detection and the backup before any further writes. Do not copy raw flash between units or erase the booter. The safety checks cannot prevent power loss, NAND failure or selection of the wrong physical board.
+Copy the verified `check-nand.sh` and sysupgrade image to the router as `/tmp/check-nand.sh` and `/tmp/upgrade.bin`. These Linux commands use OpenSSH. Replace the address if you changed the LAN subnet.
 
-## Offline kernel packages
+```sh
+router=192.168.1.1
+scp -O check-nand.sh "root@$router:/tmp/check-nand.sh"
+scp -O rb750gl-25.12.7-r1-sysupgrade.bin "root@$router:/tmp/upgrade.bin"
+ssh "root@$router"
+```
 
-After verifying the archive, extract it on a trusted workstation at 192.168.1.254. Serve only the extracted directory.
+On the router, run `sha256sum /tmp/check-nand.sh /tmp/upgrade.bin` and compare both hashes with the signed entries. Then run the checks.
+
+```sh
+sh /tmp/check-nand.sh && sysupgrade -T /tmp/upgrade.bin
+```
+
+If both pass, run `sysupgrade /tmp/upgrade.bin` to upgrade with settings preserved. Reconnect at your existing LAN address. Review saved feed overrides and reinstall optional packages. If your remote access depends on an optional package, arrange local access first.
+
+## Install packages
+
+The community firmware includes the signing key and the [GitHub Pages feed](https://hatramatra.github.io/openwrt-rb750gl/) for its kernel. It also uses official OpenWrt feeds for userspace packages. Connect ether1 to the Internet, check the router's clock and refresh the package lists. This example searches for traffic schedulers.
+
+```sh
+apk update
+apk search 'kmod-sched-*'
+```
+
+For example, `apk add kmod-sched-cake` installs the CAKE scheduler module. You can also use **System → Software** in LuCI. If APK reports a kernel mismatch, check `apk list --installed kernel` and `cat /etc/apk/repositories.d/distfeeds.list`. Use the feed for your exact build and keep signature checks enabled.
+
+<details>
+<summary>Optional offline installation with a local package mirror</summary>
+
+For an isolated network, download and verify `rb750gl-25.12.7-r1-kmods.tar.gz` from the same release. Serve the archive contents from a workstation at 192.168.1.254.
 
 ```sh
 mkdir -p offline
@@ -93,11 +161,17 @@ tar xzf rb750gl-25.12.7-r1-kmods.tar.gz -C offline
 python3 -m http.server 8750 --bind 192.168.1.254 --directory offline
 ```
 
-From the matching release on the router, substitute the actual server address if needed.
+On the router, use the local mirror for this installation.
 
 ```sh
 feed=http://192.168.1.254:8750/kmods/25.12.7-r1/packages.adb
 apk --no-cache --repositories-file /dev/null -X "$feed" add kmod-sched-cake
 ```
 
-This mirror also includes the WireGuard packages. Substitute `luci-proto-wireguard` for `kmod-sched-cake` to install them. Other userspace applications use the official feeds. Stop the server after use.
+The archive contains the community feed only. Packages from the official OpenWrt feeds may still need Internet access. Stop the server with Ctrl-C when finished.
+
+</details>
+
+## Recovery
+
+If NAND fails to boot, save the serial log. Re-enter one-time Ethernet boot with a known working RAM image and inspect flash detection before any further writes. Never copy raw flash between units or erase the booter. The checks cannot prevent power loss, NAND failure or selection of the wrong physical board.

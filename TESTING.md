@@ -6,7 +6,8 @@ These checks were performed on the release artifacts before hardware testing.
 - A host C harness compiled the ID and operation predicates from the patched Linux driver. It tested all 65,536 two-byte IDs with the expected geometry, representative geometry mismatches and the write boundaries across all 131,072 NAND pages.
 - A mock platform upgrade exercised RAM and persistent layouts, missing and malformed attributes, extra partitions, missing driver, writer failure and the unrelated RB493G path. Rejection cases returned 74 without invoking the mock writer.
 - An independent signature check passed for SHA256SUMS. The offline feed matched the staged static site. All 1,060 APK files and the index verified. With the firmware's extracted installed database and trusted keys, APK resolved the optional WireGuard and CAKE packages from a local HTTP server without the official feeds. Selected downloads verified.
-- No physical boot or write has been tested with these exact public images. The hosted Pages endpoint still needs a download test after publication. The simulations cannot diagnose electrical differences or validate NAND durability.
+- The live GitHub Pages index matched the staged index byte for byte. Using the firmware trust store, APK downloaded and verified five packages from the live feed on a workstation.
+- No physical boot or write has been tested with these exact public images. The simulations cannot diagnose electrical differences or validate NAND durability.
 
 To repeat the driver and installer tests after building, run from the project root:
 

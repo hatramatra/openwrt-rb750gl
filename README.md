@@ -1,34 +1,38 @@
-# OpenWrt for the MikroTik RouterBOARD 750GL
+# OpenWrt for the MikroTik RB750GL
 
-**Unofficial community test build 25.12.7-r1** · ath79/mikrotik · Linux 6.12.122
+Still using a five-port MikroTik RB750GL, or have one sitting in a drawer? This community port lets you run **OpenWrt 25.12.7** on it. You can try the web interface, check the Ethernet ports and inspect the flash from a temporary RAM boot before deciding whether to replace the installed system.
 
-[Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) · [Installation](INSTALL.md) · [Build from source](BUILD.md) · [Test coverage](TESTING.md) · [Report a problem](https://github.com/hatramatra/openwrt-rb750gl/issues)
+**Experimental community build 25.12.7-r1.** Earlier builds ran on one RB750GL. The exact public images still need hardware testing. This project is independent of MikroTik and OpenWrt.
 
-This port brings the RB750GL to OpenWrt 25.12.7. It supports RouterBOOT network boot, NAND installation, subsequent sysupgrades, VLANs through swconfig, firewall4, LuCI over HTTPS and optional WireGuard packages. The default LAN is 192.168.1.1 on ether2–5. Ether1 is DHCP WAN. Set a root password on the isolated link before connecting upstream.
+[Installation guide](INSTALL.md) · [Firmware releases](https://github.com/hatramatra/openwrt-rb750gl/releases) · [Build from source](BUILD.md) · [Test coverage](TESTING.md)
 
-## Check the model before you start
+## Will it work on my router?
 
-Only test on **RB750GL**. RB750, RB750Gr3 (hEX) and RB750r2 are different products. The old RouterBOOT string `750Gr3` alone does not identify this board. Check the physical model label. This image supplies its own device tree, so the model shown after boot cannot independently verify the board.
+Check the **physical label** for **RB750GL**. The RB750, RB750r2 (hEX lite) and RB750Gr3 (hEX) are different devices. Some RB750GL bootloaders report `750Gr3`, so the bootloader name alone can be misleading.
 
-| Part | Supported hardware |
+The supported board has an Atheros AR7242 processor, 64 MiB of RAM and five gigabit Ethernet ports. The installer currently supports **64 MiB Samsung NAND with ID `ec:76`**. The serial log shows the chip ID during the RAM test. If the NAND check fails, stop and [report the result](https://github.com/hatramatra/openwrt-rb750gl/issues).
+
+## Where should I start?
+
+| What's on your router? | Next step |
 | --- | --- |
-| Processor and RAM | Atheros AR7242 at 400 MHz, 64 MiB |
-| Ethernet | AR8327, five gigabit ports |
-| NAND | Samsung ID `ec:76`, 64 MiB, 16 KiB eraseblocks, 512-byte pages and 16-byte spare area |
-| Serial | 115200 baud, 8N1 |
+| RouterOS, another firmware, or an unknown installation | [Try OpenWrt in RAM](INSTALL.md#try-openwrt-in-ram). Have a recovery plan before writing to flash. |
+| OpenWrt 19.07 | Back up your settings and [start with a RAM boot](INSTALL.md#try-openwrt-in-ram). The old NAND installer cannot write this image safely. |
+| An earlier build of this 25.12.7 port | Follow the [native upgrade instructions](INSTALL.md#upgrade-an-existing-community-installation). |
 
-**Start with a RAM boot.** The installer can write flash. Stop if the NAND check fails. Never force sysupgrade. Installing from 19.07 requires a clean installation via RouterBOOT. Keep a working recovery path and a backup from the same unit.
+Look for the two `.bin` files under **Assets** on the [Releases page](https://github.com/hatramatra/openwrt-rb750gl/releases). If you see only source archives, the firmware downloads aren't available yet. Never flash a source archive or use the RAM image with sysupgrade.
 
-Earlier lab builds completed RAM boot, clean installation, cold boot, settings-preserving upgrades and network tests on one RB750GL. The public images have a separate signing key and no lab SSH authorization. They need independent hardware testing. Different flash chips, other models and recovery to RouterOS have not been tested.
+## What do I get?
 
-## Packages
+- **Ether1** is the DHCP WAN port. It also receives the temporary boot image.
+- **Ether2–5** form the LAN. On a clean install, connect here and open [LuCI over HTTPS](https://192.168.1.1/). Set a root password before connecting upstream.
+- **VLANs** use the AR8327 switch and `swconfig`. Ports in the same VLAN switch traffic in hardware. Routing between VLANs uses the 400 MHz CPU, so expect lower throughput than the gigabit link speed.
+- **Extra packages** install through LuCI or `apk`. The [signed package feed on GitHub Pages](https://hatramatra.github.io/openwrt-rb750gl/) is already configured. With Internet access, run `apk update` and [install the packages you need](INSTALL.md#install-packages).
 
-The public images have the release APK key and [versioned feeds](distfeeds.list) built in. After the feed is live, check WAN connectivity and time, then run `apk update`. For example, `apk add kmod-sched-cake` installs the optional CAKE module. The repository has 1,056 kmod packages and four optional userspace packages for WireGuard. WireGuard is excluded from the images. Run `apk add luci-proto-wireguard` to install LuCI protocol support, the tools and the kernel module with their dependencies. A preserved VPN configuration needs these packages reinstalled after sysupgrade. Only a subset ships in the firmware. Kernel packages must match the installed kernel package version exactly. Keep signature checks enabled.
+## Help test another board
 
-An offline mirror is included as a separate download. Extract it on a workstation and serve its parent directory on the isolated LAN. See [offline use](INSTALL.md#offline-kernel-packages).
+A RAM-only test is useful even if you never install to NAND. [Open an issue](https://github.com/hatramatra/openwrt-rb750gl/issues) with the model on the label, RouterBOOT version, build version, NAND ID, check result and which ports worked. Redact device identifiers, addresses and credentials. Keep backups and raw flash dumps private.
 
-## Testing and privacy
+[Source and build instructions](BUILD.md) · [Licensing](COPYING) · Based on [OpenWrt v25.12.7](https://github.com/openwrt/openwrt/tree/v25.12.7)
 
-Feedback from additional boards is useful even without installing to NAND. Report the physical model, boot method, NAND ID and geometry, result of the read-only check, port behaviour and build version. Redact MAC addresses, serial numbers, IP addresses, VPN identities and any credentials from logs. Never upload backups or raw flash dumps.
-
-This project is independent of MikroTik and OpenWrt. The source patch is based on [OpenWrt v25.12.7](https://github.com/openwrt/openwrt/tree/v25.12.7). See [COPYING](COPYING) and the component licenses. OpenAI Codex assisted with development, testing and documentation.
+OpenAI Codex assisted with development, testing and documentation.
