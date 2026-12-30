@@ -9,6 +9,13 @@ These checks were performed on the release artifacts before hardware testing.
 - The live GitHub Pages index matched the staged index byte for byte. Using the firmware trust store, APK downloaded and verified five packages from the live feed on a workstation.
 - No physical boot or write has been tested with these exact public images. The simulations cannot diagnose electrical differences or validate NAND durability.
 
+## Performance
+
+Sustained `iperf3` measurements on one RB750GL running this community build:
+
+- **LAN switching:** nearly 1 Gbit/s between two LAN ports. The endpoints were laptops connected to ether2 and ether3. This measures switching between LAN ports, not routed throughput.
+- **Internet traffic with software flow offloading:** over 400 Mbit/s, reaching about 500 Mbit/s in one direction. The peer was on the upstream network.
+
 To repeat the driver and installer tests after building, run from the project root:
 
 ```sh
