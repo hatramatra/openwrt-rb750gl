@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RB750GL · OpenWrt community build</title>
+<style>
+body{margin:0 auto;padding:clamp(1.4rem,6vw,5rem);max-width:48rem;font:1.08rem/1.6 system-ui,sans-serif;color:#142f41;background:#f7fafb}
+h1{font-size:clamp(2rem,6vw,3.8rem);line-height:1.06;letter-spacing:-.04em;margin:.45em 0}
+h2{font-size:1.35rem;margin-top:2rem}a{color:#00615b;text-underline-offset:.2em}
+strong{color:#874419}header{font-weight:650;color:#00615b}nav{display:flex;flex-wrap:wrap;gap:1em}
+nav a{padding:.65em 1em;color:white;background:#075e58;border-radius:.32em;text-decoration:none}
+nav a:hover,nav a:focus{background:#123346}code{overflow-wrap:anywhere}
+</style>
+<header>UNOFFICIAL TEST BUILD &nbsp; / &nbsp; 25.12.7-r1</header>
+<h1>OpenWrt for the<br>MikroTik RB750GL</h1>
+<p>Five gigabit ports, VLANs, optional WireGuard and LuCI over HTTPS. This project targets the AR7242 board with 64 MiB Samsung NAND, ID <code>ec:76</code>.</p>
+<p><strong>Start with a RAM boot.</strong> Verify the physical model and NAND before installation. A clean NAND installation erases the existing system. Never force an upgrade from 19.07.</p>
+<nav><a href="https://github.com/hatramatra/openwrt-rb750gl/blob/main/INSTALL.md">Installation guide</a>
+<a href="https://github.com/hatramatra/openwrt-rb750gl/releases/tag/25.12.7-r1">Release files</a></nav>
+<h2>Kernel packages</h2>
+<p>The firmware includes the public key for the <a href="kmods/25.12.7-r1/packages.adb">signed APK index</a>. Use <code>apk update</code> on this build. The release includes an offline mirror of all 1,056 kernel packages.</p>
+<p><a href="https://github.com/hatramatra/openwrt-rb750gl">Source and test notes</a> · <a href="https://github.com/hatramatra/openwrt-rb750gl/issues">Report an issue</a></p>
+</html>

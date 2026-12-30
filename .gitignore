@@ -1,0 +1,7 @@
+/openwrt/
+/out/
+/.private/
+*.key
+*secret*
+private-key.pem
+__pycache__/

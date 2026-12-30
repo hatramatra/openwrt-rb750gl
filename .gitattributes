@@ -1,0 +1,4 @@
+*.patch -whitespace
+*.apk binary
+*.adb binary
+LICENSES/* -whitespace

@@ -1,0 +1,961 @@
+diff --git a/package/utils/yafut/Makefile b/package/utils/yafut/Makefile
+index 42e91ef..e353248 100644
+--- a/package/utils/yafut/Makefile
++++ b/package/utils/yafut/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=yafut
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=https://github.com/kempniu/yafut.git
+diff --git a/package/utils/yafut/patches/100-yaffs1-linux-hamming.patch b/package/utils/yafut/patches/100-yaffs1-linux-hamming.patch
+new file mode 100644
+index 0000000..c972949
+--- /dev/null
++++ b/package/utils/yafut/patches/100-yaffs1-linux-hamming.patch
+@@ -0,0 +1,129 @@
++--- a/src/options.h
+++++ b/src/options.h
++@@ -17,7 +17,7 @@
++ 	"[ -C <bytes> ] "                                                      \
++ 	"[ -B <bytes> ] "                                                      \
++ 	"[ -T ] "                                                              \
++-	"[ -E ] "                                                              \
+++	"[ -E ] [ -H ] "                                                              \
++ 	"[ -P ] "                                                              \
++ 	"[ -S ] "                                                              \
++ 	"[ -L ] "                                                              \
++@@ -37,6 +37,7 @@
++ 	"    -C  force Yaffs chunk size to <bytes> (use 'k' suffix for KiB)\n" \
++ 	"    -B  force Yaffs block size to <bytes> (use 'k' suffix for KiB)\n" \
++ 	"    -T  force inband tags\n"                                          \
+++	"    -H  use Linux Hamming byte order for YAFFS1 NAND\n"                 \
++ 	"    -E  disable ECC for tags\n"                                       \
++ 	"    -P  disable Yaffs2 checkpoints\n"                                 \
++ 	"    -S  disable writing Yaffs2 summaries\n"                           \
++@@ -72,6 +73,7 @@
++ 	bool preserve_timestamps;
++ 	bool force_inband_tags;
++ 	bool disable_ecc_for_tags;
+++	bool linux_hamming;
++ 	bool disable_checkpoints;
++ 	bool disable_summaries;
++ 	enum byte_order byte_order;
++--- a/src/options.c
+++++ b/src/options.c
++@@ -93,7 +93,7 @@
++ 		.output_format = isatty(1) ? "text:color=1" : "text",
++ 	};
++ 
++-	while ((opt = getopt(argc, argv, "B:C:d:Ehi:lLMm:o:PrStTvw")) != -1) {
+++	while ((opt = getopt(argc, argv, "B:C:d:EHhi:lLMm:o:PrStTvw")) != -1) {
++ 		switch (opt) {
++ 		case 'B':
++ 			if (opts->block_size != SIZE_UNSPECIFIED) {
++@@ -121,6 +121,9 @@
++ 				return -1;
++ 			}
++ 			opts->device_path = optarg;
+++			break;
+++		case 'H':
+++			opts->linux_hamming = true;
++ 			break;
++ 		case 'E':
++ 			if (opts->disable_ecc_for_tags) {
++--- a/src/ydriver.h
+++++ b/src/ydriver.h
++@@ -26,6 +26,7 @@
++ 	unsigned int block_size;
++ 	unsigned int chunk_size;
++ 	bool is_yaffs2;
+++	bool linux_hamming;
++ };
++ 
++ /*
++--- a/src/storage.c
+++++ b/src/storage.c
++@@ -142,6 +142,15 @@
++ 
++ 	layout_to_yaffs_parameters(layout, &storage->yaffs_device.param);
++ 	layout_to_ydriver_data(layout, &storage->ydriver_data);
+++	if (storage->opts->linux_hamming) {
+++		if (storage->ydriver_data.is_yaffs2 ||
+++		    storage->ydriver_data.chunk_size != 512 ||
+++		    storage->yaffs_device.param.spare_bytes_per_chunk != 16) {
+++			layout_destroy(&layout);
+++			return -EINVAL;
+++		}
+++		storage->ydriver_data.linux_hamming = true;
+++	}
++ 
++ 	layout_destroy(&layout);
++ 
++--- a/src/ydriver_ioctl.c
+++++ b/src/ydriver_ioctl.c
++@@ -6,6 +6,7 @@
++ #include <mtd/mtd-user.h>
++ #include <stdbool.h>
++ #include <stdint.h>
+++#include <string.h>
++ #include <sys/ioctl.h>
++ 
++ #include <yaffs_guts.h>
++@@ -104,6 +105,15 @@
++ 	}
++ }
++ 
+++/* YAFFS1 uses SmartMedia order internally. Translate only raw NAND ECC. */
+++static void swap_ecc(u8 *oob) {
+++	for (int i = 8; i <= 13; i += 5) {
+++		u8 tmp = oob[i];
+++		oob[i] = oob[i + 1];
+++		oob[i + 1] = tmp;
+++	}
+++}
+++
++ int ydriver_ioctl_read_chunk(struct ydriver_data *ydriver_data, int chunk,
++ 			     u8 *data, int data_len, u8 *oob, int oob_len,
++ 			     enum yaffs_ecc_result *ecc_result_out) {
++@@ -122,7 +132,11 @@
++ 		.mode = is_yaffs2 ? MTD_OPS_AUTO_OOB : MTD_OPS_RAW,
++ 	};
++ 
+++	if (ydriver_data->linux_hamming && (!oob || oob_len != 16))
+++		return YAFFS_FAIL;
++ 	ret = linux_ioctl(ydriver_data->fd, MEMREAD, &req);
+++	if (!ret && ydriver_data->linux_hamming)
+++		swap_ecc(oob);
++ 	if (ret < 0) {
++ 		err = util_get_errno();
++ 	}
++@@ -160,6 +174,14 @@
++ 		.mode = is_yaffs2 ? MTD_OPS_AUTO_OOB : MTD_OPS_RAW,
++ 	};
++ 
+++	u8 spare[16];
+++	if (ydriver_data->linux_hamming) {
+++		if (!oob || oob_len != 16)
+++			return YAFFS_FAIL;
+++		memcpy(spare, oob, sizeof(spare));
+++		swap_ecc(spare);
+++		req.usr_oob = (uintptr_t)spare;
+++	}
++ 	ret = linux_ioctl(ydriver_data->fd, MEMWRITE, &req);
++ 	if (ret < 0) {
++ 		err = util_get_errno();
+diff --git a/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl-initramfs.dts b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl-initramfs.dts
+new file mode 100644
+index 0000000..07ff24b
+--- /dev/null
++++ b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl-initramfs.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++#include "ar7242_mikrotik_routerboard-750gl.dts"
++
++/* UBI must remain detached until the installer explicitly requests it. */
++&{/nand/partitions/partition@400000} {
++	label = "ubi-install";
++};
+diff --git a/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts
+new file mode 100644
+index 0000000..632d5b2
+--- /dev/null
++++ b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++
++#include "ar7242.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++
++/ {
++	compatible = "mikrotik,routerboard-750gl", "qca,ar7242";
++	model = "MikroTik RouterBOARD 750GL";
++
++	chosen {
++		/* Use the loader's console and validated kmac instead. */
++		/delete-property/ bootargs;
++	};
++
++	nand {
++		compatible = "mikrotik,rb750gl-nand";
++		pinctrl-names = "default";
++		pinctrl-0 = <&jtag_disable_pins &nand_pins>;
++
++		nce-gpios = <&gpio 0 GPIO_ACTIVE_LOW>;
++		data-gpios = <&gpio 1 GPIO_ACTIVE_HIGH>, <&gpio 2 GPIO_ACTIVE_HIGH>,
++			     <&gpio 3 GPIO_ACTIVE_HIGH>, <&gpio 4 GPIO_ACTIVE_HIGH>,
++			     <&gpio 5 GPIO_ACTIVE_HIGH>, <&gpio 6 GPIO_ACTIVE_HIGH>,
++			     <&gpio 7 GPIO_ACTIVE_HIGH>, <&gpio 8 GPIO_ACTIVE_HIGH>;
++		rdy-gpios = <&gpio 12 GPIO_ACTIVE_HIGH>;
++		cle-gpios = <&gpio 14 GPIO_ACTIVE_HIGH>;
++		ale-gpios = <&gpio 15 GPIO_ACTIVE_HIGH>;
++		nre-gpios = <&gpio 16 GPIO_ACTIVE_LOW>;
++		nwe-gpios = <&gpio 17 GPIO_ACTIVE_LOW>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "booter";
++				reg = <0x000000 0x040000>;
++				read-only;
++			};
++
++			partition@40000 {
++				label = "kernel";
++				reg = <0x040000 0x3c0000>;
++			};
++
++			partition@400000 {
++				label = "ubi";
++				reg = <0x400000 0x3c00000>;
++			};
++		};
++	};
++};
++
++&pinmux {
++	nand_pins: pinmux_nand_pins {
++		/* Release SPI and CS2 for the NAND bus, preserving UART. */
++		pinctrl-single,bits = <0x0 0x0 0x44000>;
++	};
++};
++
++&mdio0 {
++	status = "okay";
++
++	phy0: ethernet-phy@0 {
++		reg = <0>;
++
++		qca,ar8327-initvals = <
++			0x04 0x07600000 /* RGMII, TX delay 1, RX delay 2 */
++			0x7c 0x0000007e /* CPU port: 1 Gbit/s full duplex, pause */
++		>;
++	};
++};
++
++&eth0 {
++	status = "okay";
++
++	pll-data = <0x62000000 0x00000101 0x00001616>;
++	phy-mode = "rgmii";
++	phy-handle = <&phy0>;
++};
+diff --git a/target/linux/ath79/files/drivers/mtd/nand/raw/mikrotik-nand-oob.h b/target/linux/ath79/files/drivers/mtd/nand/raw/mikrotik-nand-oob.h
+new file mode 100644
+index 0000000..60ffffa
+--- /dev/null
++++ b/target/linux/ath79/files/drivers/mtd/nand/raw/mikrotik-nand-oob.h
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Small-page NAND spare area layout for MikroTik RB4xx and RB750GL
++ *
++ * Copyright (C) 2008-2011 Gabor Juhos <juhosg@openwrt.org>
++ * Copyright (C) 2008 Imre Kaloz <kaloz@openwrt.org>
++ * Copyright (C) 2015 Bert Vermeulen <bert@biot.com>
++ * Copyright (C) 2020 Christopher Hill <ch6574@gmail.com>
++ *
++ */
++#ifndef MIKROTIK_NAND_OOB_H
++#define MIKROTIK_NAND_OOB_H
++
++#include <linux/mtd/mtd.h>
++
++static int mikrotik_ooblayout_ecc(struct mtd_info *mtd, int section,
++			       struct mtd_oob_region *oobregion)
++{
++	switch (section) {
++	case 0:
++		oobregion->offset = 8;
++		oobregion->length = 3;
++		return 0;
++	case 1:
++		oobregion->offset = 13;
++		oobregion->length = 3;
++		return 0;
++	default:
++		return -ERANGE;
++	}
++}
++
++static int mikrotik_ooblayout_free(struct mtd_info *mtd, int section,
++				struct mtd_oob_region *oobregion)
++{
++	switch (section) {
++	case 0:
++		oobregion->offset = 0;
++		oobregion->length = 4;
++		return 0;
++	case 1:
++		oobregion->offset = 4;
++		oobregion->length = 1;
++		return 0;
++	case 2:
++		oobregion->offset = 6;
++		oobregion->length = 2;
++		return 0;
++	case 3:
++		oobregion->offset = 11;
++		oobregion->length = 2;
++		return 0;
++	default:
++		return -ERANGE;
++	}
++}
++
++static const struct mtd_ooblayout_ops mikrotik_nand_ecclayout_ops = {
++	.ecc = mikrotik_ooblayout_ecc,
++	.free = mikrotik_ooblayout_free,
++};
++
++#endif
+diff --git a/target/linux/ath79/files/drivers/mtd/nand/raw/nand_rb4xx.c b/target/linux/ath79/files/drivers/mtd/nand/raw/nand_rb4xx.c
+index e475105..1e0face 100644
+--- a/target/linux/ath79/files/drivers/mtd/nand/raw/nand_rb4xx.c
++++ b/target/linux/ath79/files/drivers/mtd/nand/raw/nand_rb4xx.c
+@@ -22,6 +22,7 @@
+ #include <linux/version.h>
+ 
+ #include <mfd/rb4xx-cpld.h>
++#include "mikrotik-nand-oob.h"
+ 
+ struct rb4xx_nand {
+ 	struct rb4xx_cpld *cpld;
+@@ -34,53 +35,6 @@ struct rb4xx_nand {
+ 	struct gpio_desc *rdy;
+ };
+ 
+-static int rb4xx_ooblayout_ecc(struct mtd_info *mtd, int section,
+-			       struct mtd_oob_region *oobregion)
+-{
+-	switch (section) {
+-	case 0:
+-		oobregion->offset = 8;
+-		oobregion->length = 3;
+-		return 0;
+-	case 1:
+-		oobregion->offset = 13;
+-		oobregion->length = 3;
+-		return 0;
+-	default:
+-		return -ERANGE;
+-	}
+-}
+-
+-static int rb4xx_ooblayout_free(struct mtd_info *mtd, int section,
+-				struct mtd_oob_region *oobregion)
+-{
+-	switch (section) {
+-	case 0:
+-		oobregion->offset = 0;
+-		oobregion->length = 4;
+-		return 0;
+-	case 1:
+-		oobregion->offset = 4;
+-		oobregion->length = 1;
+-		return 0;
+-	case 2:
+-		oobregion->offset = 6;
+-		oobregion->length = 2;
+-		return 0;
+-	case 3:
+-		oobregion->offset = 11;
+-		oobregion->length = 2;
+-		return 0;
+-	default:
+-		return -ERANGE;
+-	}
+-}
+-
+-static const struct mtd_ooblayout_ops rb4xx_nand_ecclayout_ops = {
+-	.ecc = rb4xx_ooblayout_ecc,
+-	.free = rb4xx_ooblayout_free,
+-};
+-
+ static u8 rb4xx_nand_read_byte(struct nand_chip *chip)
+ {
+ 	struct rb4xx_nand *nand = chip->priv;
+@@ -186,7 +140,7 @@ static int rb4xx_nand_probe(struct platform_device *pdev)
+ 	mtd_set_of_node(mtd, dev->of_node);
+ 
+ 	if (mtd->writesize == 512)
+-		mtd_set_ooblayout(mtd, &rb4xx_nand_ecclayout_ops);
++		mtd_set_ooblayout(mtd, &mikrotik_nand_ecclayout_ops);
+ 
+ 	nand->chip.ecc.engine_type	= NAND_ECC_ENGINE_TYPE_SOFT;
+ 	nand->chip.ecc.algo		= NAND_ECC_ALGO_HAMMING;
+diff --git a/target/linux/ath79/image/lzma-loader/src/Makefile b/target/linux/ath79/image/lzma-loader/src/Makefile
+index c7bb935..52fc364 100644
+--- a/target/linux/ath79/image/lzma-loader/src/Makefile
++++ b/target/linux/ath79/image/lzma-loader/src/Makefile
+@@ -59,6 +59,11 @@ ifneq ($(strip $(KERNEL_MAGIC)),)
+ CFLAGS		+= -DCONFIG_KERNEL_MAGIC=$(KERNEL_MAGIC)
+ endif
+ 
++ifeq ($(BOARD),mikrotik_routerboard-750gl)
++  # Passing RouterBOOT's arguments through stalls Linux before early printk.
++  KERNEL_CMDLINE := console=ttyS0,115200
++endif
++
+ ifneq ($(strip $(KERNEL_CMDLINE)),)
+ CFLAGS		+= -DCONFIG_KERNEL_CMDLINE='"$(KERNEL_CMDLINE)"'
+ endif
+@@ -100,6 +105,9 @@ loader.bin: loader
+ 
+ loader2.o: loader.bin
+ 	$(LD) -r -b binary --oformat $(O_FORMAT) -o $@ $<
++ifeq ($(BOARD),mikrotik_routerboard-750gl)
++	$(OBJCOPY) --set-section-flags .data=alloc,load,readonly,code,contents $@
++endif
+ 
+ loader.elf: loader2.o
+ 	$(LD) -z max-page-size=0x1000 -e startup -T loader2.lds -Ttext $(LOADADDR) -o $@ $<
+diff --git a/target/linux/ath79/image/lzma-loader/src/head.S b/target/linux/ath79/image/lzma-loader/src/head.S
+index d414b14..af10c58 100644
+--- a/target/linux/ath79/image/lzma-loader/src/head.S
++++ b/target/linux/ath79/image/lzma-loader/src/head.S
+@@ -31,6 +31,22 @@ LEAF(startup)
+ 	.set noreorder
+ 	.set mips32
+ 
++#ifdef CONFIG_BOARD_MIKROTIK_ROUTERBOARD_750GL
++	/* RouterBOOT passes no-uart on netboot. Enable TX before relocation. */
++	lui	t0, 0xb804
++	lw	t1, 0x28(t0)		# GPIO_FUNC
++	ori	t1, t1, 2		# AR724X_GPIO_FUNC_UART_EN
++	sw	t1, 0x28(t0)
++	lw	t1, 0x28(t0)		# flush the pinmux write
++	lui	t0, 0xb802
++	lw	t1, 0x14(t0)		# UART_LSR
++	andi	t1, t1, 0x20		# THRE
++	beqz	t1, 1f
++	li	t1, 0x3e		# '>'
++	sw	t1, 0(t0)
++1:
++#endif
++
+ 	mtc0	zero, CP0_WATCHLO	# clear watch registers
+ 	mtc0	zero, CP0_WATCHHI
+ 	mtc0	zero, CP0_CAUSE		# clear before writing status register
+diff --git a/target/linux/ath79/image/lzma-loader/src/loader.c b/target/linux/ath79/image/lzma-loader/src/loader.c
+index 0213e94..a498e2a 100644
+--- a/target/linux/ath79/image/lzma-loader/src/loader.c
++++ b/target/linux/ath79/image/lzma-loader/src/loader.c
+@@ -74,7 +74,65 @@ static unsigned long kernel_la;
+ 
+ #ifdef CONFIG_KERNEL_CMDLINE
+ #define kernel_argc	2
++#ifdef CONFIG_BOARD_MIKROTIK_ROUTERBOARD_750GL
++static char kernel_cmdline[sizeof(CONFIG_KERNEL_CMDLINE " kmac=00:00:00:00:00:00")] =
++	CONFIG_KERNEL_CMDLINE;
++
++/* RouterBOOT pointers must be in a direct mapping of the board's 64 MiB RAM. */
++static int rb750gl_ram(unsigned long addr, unsigned int size)
++{
++	addr &= ~(KSEG0 ^ KSEG1);
++	return addr >= KSEG0 && addr <= KSEG0 + 0x04000000 - size;
++}
++
++static void rb750gl_kmac(unsigned long argc, unsigned long args)
++{
++	const uint32_t *argv = (const uint32_t *)args;
++	unsigned int i, j;
++
++	if (argc > 64 || (args & 3) || !rb750gl_ram(args, argc * sizeof(*argv)))
++		return;
++
++	for (i = 1; i < argc; i++) {
++		const char *p = (const char *)(uintptr_t)argv[i];
++		int nonzero = 0;
++
++		if (!rb750gl_ram(argv[i], 23))
++			continue;
++		for (j = 0; j < 5 && p[j] == "kmac="[j]; j++)
++			;
++		if (j != 5)
++			continue;
++		for (; j < 22; j++) {
++			char c = p[j];
++
++			if ((j - 5) % 3 == 2) {
++				if (c != ':')
++					return;
++				continue;
++			}
++			if (c >= '0' && c <= '9')
++				c -= '0';
++			else if ((c | 32) >= 'a' && (c | 32) <= 'f')
++				c = (c | 32) - 'a' + 10;
++			else
++				return;
++			if (j == 6 && (c & 1))
++				return;
++			nonzero |= c;
++		}
++		if (p[j] || !nonzero)
++			return;
++
++		kernel_cmdline[sizeof(CONFIG_KERNEL_CMDLINE) - 1] = ' ';
++		for (j = 0; j < 22; j++)
++			kernel_cmdline[sizeof(CONFIG_KERNEL_CMDLINE) + j] = p[j];
++		return;
++	}
++}
++#else
+ static const char kernel_cmdline[] = CONFIG_KERNEL_CMDLINE;
++#endif
+ static const char *const kernel_argv[] = {
+ 	NULL,
+ 	kernel_cmdline,
+@@ -227,6 +285,13 @@ void loader_main(unsigned long reg_a0, unsigned long reg_a1,
+ 	printf("\n\nOpenWrt kernel loader for AR7XXX/AR9XXX\n");
+ 	printf("Copyright (C) 2011 Gabor Juhos <juhosg@openwrt.org>\n");
+ 
++#ifdef CONFIG_BOARD_MIKROTIK_ROUTERBOARD_750GL
++	/* Copy only kmac before decompression can overwrite firmware arguments. */
++	rb750gl_kmac(reg_a0, reg_a1);
++	printf("RouterBOOT argc=%u argv=%08x, handoff: %s\n",
++	       reg_a0, reg_a1, kernel_cmdline);
++#endif
++
+ 	lzma_init_data();
+ 
+ 	res = lzma_init_props();
+diff --git a/target/linux/ath79/image/mikrotik.mk b/target/linux/ath79/image/mikrotik.mk
+index fa64b08..88bb046 100644
+--- a/target/linux/ath79/image/mikrotik.mk
++++ b/target/linux/ath79/image/mikrotik.mk
+@@ -20,6 +20,25 @@ define Device/mikrotik_routerboard-493g
+ endef
+ TARGET_DEVICES += mikrotik_routerboard-493g
+ 
++define Build/append-rb750gl-initramfs-dtb
++	cat $(KDIR)/image-$(lastword $(DEVICE_DTS)).dtb >> $@
++endef
++
++define Device/mikrotik_routerboard-750gl
++  $(Device/mikrotik_nand)
++  SOC := ar7242
++  DEVICE_MODEL := RouterBOARD 750GL
++  DEVICE_DTS := ar7242_mikrotik_routerboard-750gl ar7242_mikrotik_routerboard-750gl-initramfs
++  DEVICE_PACKAGES := -kmod-ath9k -wpad-basic-mbedtls yafut
++  KERNEL_NAME := vmlinux
++  KERNEL := kernel-bin | append-dtb | lzma | loader-kernel
++  KERNEL_INITRAMFS := kernel-bin | append-rb750gl-initramfs-dtb | lzma | loader-kernel
++  # Leave room for YAFFS metadata, reserved blocks and garbage collection.
++  KERNEL_SIZE := 3584k
++  BLOCKSIZE := 16k
++endef
++TARGET_DEVICES += mikrotik_routerboard-750gl
++
+ define Device/mikrotik_routerboard-750-r2
+   $(Device/mikrotik_nor)
+   SOC := qca9533
+diff --git a/target/linux/ath79/mikrotik/base-files/etc/board.d/02_network b/target/linux/ath79/mikrotik/base-files/etc/board.d/02_network
+index a7a1f34..e3894e6 100644
+--- a/target/linux/ath79/mikrotik/base-files/etc/board.d/02_network
++++ b/target/linux/ath79/mikrotik/base-files/etc/board.d/02_network
+@@ -50,6 +50,7 @@ ath79_setup_interfaces()
+ 	mikrotik,routerboard-960pgs)
+ 		ucidef_set_interfaces_lan_wan "lan2 lan3 lan4 lan5" "eth1 lan1"
+ 		;;
++	mikrotik,routerboard-750gl|\
+ 	mikrotik,routerboard-951g-2hnd|\
+ 	mikrotik,routerboard-962uigs-5hact2hnt)
+ 		ucidef_add_switch "switch0" \
+@@ -67,7 +68,19 @@ ath79_setup_macs()
+ 	local lan_mac=""
+ 	local wan_mac=""
+ 	local label_mac=""
+-	local mac_base="$(cat /sys/firmware/mikrotik/hard_config/mac_base)"
++	local mac_base
++
++	if [ "$board" = "mikrotik,routerboard-750gl" ]; then
++		mac_base=$(macaddr_canonicalize "$(cmdline_get_var kmac)")
++		if [ -z "$mac_base" ]; then
++			read -r mac_base < /sys/class/net/eth0/address || return 1
++			ucidef_set_interface_macaddr "lan" "$(macaddr_add "$mac_base" 1)"
++			return
++		fi
++		ucidef_set_network_device_mac "eth0" "$mac_base"
++	else
++		mac_base=$(cat /sys/firmware/mikrotik/hard_config/mac_base)
++	fi
+ 
+ 	case "$board" in
+ 	mikrotik,routerboard-911-lite|\
+diff --git a/target/linux/ath79/mikrotik/base-files/etc/board.d/05_compat-version b/target/linux/ath79/mikrotik/base-files/etc/board.d/05_compat-version
+index cdfdb71..a30f88f 100644
+--- a/target/linux/ath79/mikrotik/base-files/etc/board.d/05_compat-version
++++ b/target/linux/ath79/mikrotik/base-files/etc/board.d/05_compat-version
+@@ -7,6 +7,7 @@ board_config_update
+ 
+ case "$(board_name)" in
+ 	mikrotik,routerboard-2011uias-2hnd|\
++	mikrotik,routerboard-750gl|\
+ 	mikrotik,routerboard-493g|\
+ 	mikrotik,routerboard-911g-5hpacd|\
+ 	mikrotik,routerboard-911g-xhpnd|\
+diff --git a/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh b/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
+index 67e8d77..6145126 100644
+--- a/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
++++ b/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
+@@ -25,10 +25,45 @@ platform_check_image_mikrotik_nor() {
+ 	return 0
+ }
+ 
++# The RB750GL driver registers MTD only after checking Samsung ec:76,
++# the small-page geometry, the bad block table and the Hamming self-test.
++rb750gl_partition() {
++	local dir="/sys/class/mtd/mtd$1"
++	local field value
++
++	shift
++	for field in "$@" type=nand erasesize=16384 writesize=512 oobsize=16 \
++		ecc_strength=1 ecc_step_size=256; do
++		read -r value < "$dir/${field%%=*}" || return 1
++		[ "$value" = "${field#*=}" ] || return 1
++	done
++}
++
++rb750gl_check_nand() {
++	local root
++
++	[ -d /sys/bus/platform/drivers/ams-delta-nand/nand/mtd/mtd0 ] &&
++		read -r root < /sys/class/mtd/mtd2/name &&
++		{ [ "$root" = ubi-install ] || [ "$root" = ubi ]; } &&
++		[ ! -e /sys/class/mtd/mtd3 ] &&
++		rb750gl_partition 0 name=booter offset=0 size=262144 flags=0x0 &&
++		rb750gl_partition 1 name=kernel offset=262144 size=3932160 flags=0x400 &&
++		rb750gl_partition 2 name="$root" offset=4194304 size=62914560 flags=0x400 &&
++		return 0
++
++	echo "RB750GL: unsupported or missing NAND. Expected Samsung ec:76, 64 MiB, 512+16 pages and the protected RouterBOOT layout. Refusing upgrade." >&2
++	# validate_firmware_image treats 74 as non-forceable.
++	return 74
++}
++
+ platform_check_image() {
+ 	local board=$(board_name)
+ 
+ 	case "$board" in
++	mikrotik,routerboard-750gl)
++		rb750gl_check_nand
++		return $?
++		;;
+ 	mikrotik,routerboard-2011uias-2hnd|\
+ 	mikrotik,routerboard-493g|\
+ 	mikrotik,routerboard-911g-5hpacd|\
+@@ -54,6 +89,16 @@ RAMFS_COPY_BIN='yafut'
+ 
+ platform_do_upgrade_mikrotik_nand() {
+ 	CI_KERNPART=none
++	local ecc
++	if [ "$(board_name)" = "mikrotik,routerboard-750gl" ]; then
++		rb750gl_check_nand || return 74
++		ecc="-H"
++		if [ -n "$(find_mtd_index ubi-install)" ]; then
++			CI_UBIPART=ubi-install
++		elif [ -z "$(find_mtd_index ubi)" ]; then
++			return 1
++		fi
++	fi
+ 
+ 	local fw_mtd=$(find_mtd_part kernel)
+ 	fw_mtd="${fw_mtd/block/}"
+@@ -63,7 +108,7 @@ platform_do_upgrade_mikrotik_nand() {
+ 	board_dir=${board_dir%/}
+ 	[ -n "$board_dir" ] || return
+ 
+-	tar xf "$1" ${board_dir}/kernel -O | yafut -d "$fw_mtd" -w -i - -o kernel -m 0755 || return
++	tar xf "$1" ${board_dir}/kernel -O | yafut $ecc -d "$fw_mtd" -w -i - -o kernel -m 0755 || return
+ 
+ 	nand_do_upgrade "$1"
+ }
+@@ -73,6 +118,7 @@ platform_do_upgrade() {
+ 
+ 	case "$board" in
+ 	mikrotik,routerboard-2011uias-2hnd|\
++	mikrotik,routerboard-750gl|\
+ 	mikrotik,routerboard-493g|\
+ 	mikrotik,routerboard-911g-5hpacd|\
+ 	mikrotik,routerboard-911g-xhpnd|\
+diff --git a/target/linux/ath79/mikrotik/config-default b/target/linux/ath79/mikrotik/config-default
+index 2c56b72..011596b 100644
+--- a/target/linux/ath79/mikrotik/config-default
++++ b/target/linux/ath79/mikrotik/config-default
+@@ -18,6 +18,7 @@ CONFIG_MFD_RB4XX_CPLD=y
+ CONFIG_MIKROTIK=y
+ CONFIG_MIKROTIK_RB_SYSFS=y
+ CONFIG_MIKROTIK_WLAN_DECOMPRESS_LZ77=y
++CONFIG_MTD_NAND_AMS_DELTA=y
+ CONFIG_MTD_NAND_AR934X=y
+ CONFIG_MTD_NAND_CORE=y
+ CONFIG_MTD_NAND_ECC=y
+diff --git a/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch b/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch
+new file mode 100644
+index 0000000..4c7fc0b
+--- /dev/null
++++ b/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch
+@@ -0,0 +1,236 @@
++--- a/drivers/mtd/nand/raw/Kconfig
+++++ b/drivers/mtd/nand/raw/Kconfig
++@@ -33,8 +33,8 @@
++ 
++ config MTD_NAND_AMS_DELTA
++ 	tristate "Amstrad E3 NAND controller"
++-	depends on MACH_AMS_DELTA || COMPILE_TEST
++-	default y
+++	depends on MACH_AMS_DELTA || ATH79 || COMPILE_TEST
+++	default y if !ATH79
++ 	help
++ 	  Support for NAND flash on Amstrad E3 (Delta).
++ 
++--- a/drivers/mtd/nand/raw/ams-delta.c
+++++ b/drivers/mtd/nand/raw/ams-delta.c
++@@ -25,6 +25,10 @@
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/sizes.h>
+++#ifdef CONFIG_ATH79
+++#include <asm/mach-ath79/ar71xx_regs.h>
+++#include "mikrotik-nand-oob.h"
+++#endif
++ 
++ /*
++  * MTD structure for E3 (Delta)
++@@ -41,6 +45,7 @@
++ 	struct gpio_desc	*gpiod_cle;
++ 	struct gpio_descs	*data_gpiods;
++ 	bool			data_in;
+++	bool			rb750gl;
++ 	unsigned int		tRP;
++ 	unsigned int		tWP;
++ 	u8			(*io_read)(struct gpio_nand *this);
++@@ -136,12 +141,119 @@
++ 	gpiod_set_value(priv->gpiod_nce, assert);
++ }
++ 
+++#ifdef CONFIG_ATH79
+++static bool rb750gl_idle(struct device *dev)
+++{
+++	const u32 control = BIT(0) | BIT(16) | BIT(17);
+++	const u32 outputs = control | BIT(14) | BIT(15);
+++	void __iomem *regs;
+++	u32 oe, out, in;
+++
+++	regs = ioremap(AR71XX_GPIO_BASE, AR71XX_GPIO_SIZE);
+++	if (!regs)
+++		return false;
+++	oe = __raw_readl(regs + AR71XX_GPIO_REG_OE);
+++	out = __raw_readl(regs + AR71XX_GPIO_REG_OUT);
+++	in = __raw_readl(regs + AR71XX_GPIO_REG_IN);
+++	iounmap(regs);
+++
+++	dev_info(dev, "GPIO idle OE=%08x OUT=%08x IN=%08x\n", oe, out, in);
+++	return (oe & (outputs | BIT(12) | GENMASK(8, 1))) == outputs &&
+++	       (out & outputs) == control && (in & BIT(12));
+++}
+++
+++/* Exercise the configured ECC callbacks on a single flipped bit in RAM. */
+++static int rb750gl_check_ecc(struct nand_chip *chip)
+++{
+++	u8 data[256] __aligned(4) = {};
+++	u8 stored[3], calc[3];
+++	int ret;
+++
+++	if (chip->ecc.size != sizeof(data) || chip->ecc.bytes != sizeof(stored) ||
+++	    chip->ecc.algo != NAND_ECC_ALGO_HAMMING)
+++		return -EINVAL;
+++	ret = chip->ecc.calculate(chip, data, stored);
+++	if (ret)
+++		return ret;
+++	data[123] ^= BIT(5);
+++	ret = chip->ecc.calculate(chip, data, calc);
+++	if (ret)
+++		return ret;
+++	ret = chip->ecc.correct(chip, data, stored, calc);
+++	if (ret != 1 || memchr_inv(data, 0, sizeof(data)))
+++		return -EIO;
+++	return 0;
+++}
+++#endif
+++
+++/* Only complete small-page programs and block erases may modify NAND.
+++ * The first 512 pages contain RouterBOOT and must stay read-only.
+++ */
+++static bool rb750gl_allowed(const struct nand_operation *op)
+++{
+++	const struct nand_op_instr *i = op->instrs;
+++	const u8 *row;
+++	unsigned int n;
+++
+++	if (!op->deassert_wp) {
+++		for (n = 0; n < op->ninstrs; n++) {
+++			switch (i[n].type) {
+++			case NAND_OP_CMD_INSTR:
+++				switch (i[n].ctx.cmd.opcode) {
+++				case NAND_CMD_RESET:
+++				case NAND_CMD_READID:
+++				case NAND_CMD_READ0:
+++				case NAND_CMD_READOOB:
+++				case NAND_CMD_STATUS:
+++					break;
+++				default:
+++					return false;
+++				}
+++				break;
+++			case NAND_OP_ADDR_INSTR:
+++			case NAND_OP_DATA_IN_INSTR:
+++			case NAND_OP_WAITRDY_INSTR:
+++				break;
+++			default:
+++				return false;
+++			}
+++		}
+++		return true;
+++	}
+++
+++	if (op->ninstrs == 4 && i[0].type == NAND_OP_CMD_INSTR &&
+++	    i[0].ctx.cmd.opcode == NAND_CMD_ERASE1 &&
+++	    i[1].type == NAND_OP_ADDR_INSTR && i[1].ctx.addr.naddrs == 3 &&
+++	    i[2].type == NAND_OP_CMD_INSTR && i[2].ctx.cmd.opcode == NAND_CMD_ERASE2 &&
+++	    i[3].type == NAND_OP_WAITRDY_INSTR) {
+++		row = i[1].ctx.addr.addrs;
+++	} else if (op->ninstrs == 6 && i[0].type == NAND_OP_CMD_INSTR &&
+++		   i[1].type == NAND_OP_CMD_INSTR && i[1].ctx.cmd.opcode == NAND_CMD_SEQIN &&
+++		   i[2].type == NAND_OP_ADDR_INSTR && i[2].ctx.addr.naddrs == 4 &&
+++		   i[3].type == NAND_OP_DATA_OUT_INSTR &&
+++		   i[4].type == NAND_OP_CMD_INSTR && i[4].ctx.cmd.opcode == NAND_CMD_PAGEPROG &&
+++		   i[5].type == NAND_OP_WAITRDY_INSTR) {
+++		if (i[2].ctx.addr.addrs[0] ||
+++		    !((i[0].ctx.cmd.opcode == NAND_CMD_READ0 && i[3].ctx.data.len == 528) ||
+++		      (i[0].ctx.cmd.opcode == NAND_CMD_READOOB && i[3].ctx.data.len == 16)))
+++			return false;
+++		row = i[2].ctx.addr.addrs + 1;
+++	} else {
+++		return false;
+++	}
+++
+++	return row[2] <= 1 && (row[2] || row[1] >= 2);
+++}
+++
++ static int gpio_nand_exec_op(struct nand_chip *this,
++ 			     const struct nand_operation *op, bool check_only)
++ {
++ 	struct gpio_nand *priv = nand_get_controller_data(this);
++ 	const struct nand_op_instr *instr;
++ 	int ret = 0;
+++
+++	if (priv->rb750gl && !rb750gl_allowed(op))
+++		return -EOPNOTSUPP;
++ 
++ 	if (check_only)
++ 		return 0;
++@@ -184,6 +296,8 @@
++ 
++ 		if (ret)
++ 			break;
+++		if (priv->rb750gl && instr->delay_ns)
+++			ndelay(instr->delay_ns);
++ 	}
++ 
++ 	gpio_nand_ctrl_cs(priv, 0);
++@@ -217,6 +331,25 @@
++ 
++ static int gpio_nand_attach_chip(struct nand_chip *chip)
++ {
+++#ifdef CONFIG_ATH79
+++	struct gpio_nand *priv = nand_get_controller_data(chip);
+++	struct mtd_info *mtd = nand_to_mtd(chip);
+++
+++	if (priv->rb750gl) {
+++		if (chip->id.data[0] != 0xec || chip->id.data[1] != 0x76 ||
+++		    mtd->size != SZ_64M || mtd->erasesize != SZ_16K ||
+++		    mtd->writesize != 512 || mtd->oobsize != 16 ||
+++		    chip->badblockpos != 5 || !rb750gl_idle(mtd->dev.parent))
+++			return -ENODEV;
+++
+++		chip->options |= NAND_NO_SUBPAGE_WRITE;
+++		chip->bbt_options &= ~NAND_BBT_USE_FLASH;
+++		chip->ecc.algo = NAND_ECC_ALGO_HAMMING;
+++		chip->ecc.read_page_raw = nand_monolithic_read_page_raw;
+++		chip->ecc.write_page_raw = nand_monolithic_write_page_raw;
+++		mtd_set_ooblayout(mtd, &mikrotik_nand_ecclayout_ops);
+++	}
+++#endif
++ 	if (chip->ecc.engine_type == NAND_ECC_ENGINE_TYPE_SOFT &&
++ 	    chip->ecc.algo == NAND_ECC_ALGO_UNKNOWN)
++ 		chip->ecc.algo = NAND_ECC_ALGO_HAMMING;
++@@ -376,10 +509,36 @@
++ 	 */
++ 	this->ecc.engine_type = NAND_ECC_ENGINE_TYPE_SOFT;
++ 
+++	priv->rb750gl = of_device_is_compatible(pdev->dev.of_node,
+++						"mikrotik,rb750gl-nand");
+++	if (priv->rb750gl) {
+++		if (!priv->data_gpiods || priv->data_gpiods->ndescs != 8 ||
+++		    !priv->gpiod_nce || !priv->gpiod_nre || !priv->gpiod_rdy)
+++			return -EINVAL;
+++		dev_info(&pdev->dev, "RB750GL NAND, booter protected\n");
+++	}
+++
++ 	/* Scan to find existence of the device */
++ 	err = nand_scan(this, 1);
++ 	if (err)
++ 		return err;
+++
+++#ifdef CONFIG_ATH79
+++	if (priv->rb750gl) {
+++		if (!(mtd->flags & MTD_WRITEABLE) || !this->bbt ||
+++		    !rb750gl_idle(&pdev->dev)) {
+++			err = -EIO;
+++			goto err_nand_cleanup;
+++		}
+++		err = rb750gl_check_ecc(this);
+++		if (err) {
+++			dev_err(&pdev->dev, "Hamming RAM self-test failed (%d)\n", err);
+++			goto err_nand_cleanup;
+++		}
+++		dev_info(&pdev->dev, "Hamming RAM self-test passed, %u bad blocks\n",
+++			 mtd->ecc_stats.badblocks);
+++	}
+++#endif
++ 
++ 	/* Register the partitions */
++ 	err = mtd_device_register(mtd, partitions, num_partitions);
++@@ -414,6 +573,9 @@
++ 
++ #ifdef CONFIG_OF
++ static const struct of_device_id gpio_nand_of_id_table[] = {
+++#ifdef CONFIG_ATH79
+++	{ .compatible = "mikrotik,rb750gl-nand" },
+++#endif
++ 	{
++ 		/* sentinel */
++ 	},
+diff --git a/target/linux/ath79/patches-6.12/913-mtd-nand-propagate-software-ecc-read-errors.patch b/target/linux/ath79/patches-6.12/913-mtd-nand-propagate-software-ecc-read-errors.patch
+new file mode 100644
+index 0000000..5d4b7ce
+--- /dev/null
++++ b/target/linux/ath79/patches-6.12/913-mtd-nand-propagate-software-ecc-read-errors.patch
+@@ -0,0 +1,13 @@
++--- a/drivers/mtd/nand/raw/nand_base.c
+++++ b/drivers/mtd/nand/raw/nand_base.c
++@@ -2952,7 +2952,9 @@
++ 	uint8_t *ecc_code = chip->ecc.code_buf;
++ 	unsigned int max_bitflips = 0;
++ 
++-	chip->ecc.read_page_raw(chip, buf, 1, page);
+++	ret = chip->ecc.read_page_raw(chip, buf, 1, page);
+++	if (ret)
+++		return ret;
++ 
++ 	for (i = 0; eccsteps; eccsteps--, i += eccbytes, p += eccsize)
++ 		chip->ecc.calculate(chip, p, &ecc_calc[i]);
