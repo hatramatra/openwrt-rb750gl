@@ -8,12 +8,12 @@
 
 ## Get the files
 
-Open [GitHub Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) and expand **Assets** for `25.12.7-r2`. If the files below are missing, wait for the firmware assets or [build from source](BUILD.md). GitHub's automatic source archives cannot be flashed.
+Open [GitHub Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) and expand **Assets** for `25.12.7-r3`. If the files below are missing, wait for the firmware assets or [build from source](BUILD.md). GitHub's automatic source archives cannot be flashed.
 
 | Download | When to use it |
 | --- | --- |
-| `rb750gl-25.12.7-r2-initramfs-kernel.bin` | First boot over Ethernet. Runs in RAM. |
-| `rb750gl-25.12.7-r2-sysupgrade.bin` | Permanent installation or upgrade. Skip for a RAM-only test. |
+| `rb750gl-25.12.7-r3-initramfs-kernel.bin` | First boot over Ethernet. Runs in RAM. |
+| `rb750gl-25.12.7-r3-sysupgrade.bin` | Permanent installation or upgrade. Skip for a RAM-only test. |
 | `check-nand.sh` | Read-only hardware check for this port. |
 | `SHA256SUMS` and `SHA256SUMS.asc` | Verify the downloads. |
 
@@ -43,7 +43,7 @@ Disconnect the router from other networks. Connect your computer directly to **e
 ```sh
 ETH=enxYOURINTERFACE
 mkdir -p tftp http
-cp rb750gl-25.12.7-r2-initramfs-kernel.bin tftp/ram.bin
+cp rb750gl-25.12.7-r3-initramfs-kernel.bin tftp/ram.bin
 cp check-nand.sh http/
 sudo dnsmasq -d -i "$ETH" --bind-interfaces -p 0 --bootp-dynamic \
   --dhcp-range=192.168.1.50,192.168.1.100,4h \
@@ -80,7 +80,7 @@ Compare the hash with the verified `check-nand.sh` entry in `SHA256SUMS`. Only i
 
 | Check | Expected for a RAM boot |
 | --- | --- |
-| Release | RB750GL community build 25.12.7-r2 |
+| Release | RB750GL community build 25.12.7-r3 |
 | NAND (either row) | Samsung `ec:76`, 64 MiB, 16 KiB eraseblocks, 512-byte pages, 16-byte spare area |
 | | Toshiba BENAND `98 f1 80 15 f2 16 08`, 128 MiB, 128 KiB eraseblocks, 2048-byte pages, 64-byte spare area |
 | ECC | Hamming RAM self-test passed |
@@ -88,7 +88,7 @@ Compare the hash with the verified `check-nand.sh` entry in `SHA256SUMS`. Only i
 | UBI | No attached `ubi0` device |
 | Check script | `RB750GL NAND driver and partition layout verified.` |
 
-On Toshiba, the initial Linux scan may warn about weak 1-bit ECC before the driver enables BENAND. Look for `RB750GL Toshiba BENAND NAND, booter protected` and a successful check. The driver validates all seven ID bytes and the script checks for 8-bit ECC per 512 bytes. **Never install r1 on Toshiba.** Use r2 for both the RAM boot and the sysupgrade file.
+On Toshiba, the initial Linux scan may warn about weak 1-bit ECC before the driver enables BENAND. Look for `RB750GL Toshiba BENAND NAND, booter protected` and a successful check. The driver validates all seven ID bytes and the script checks for 8-bit ECC per 512 bytes. **Never install r1 on Toshiba.** Use r3 for both the RAM boot and the sysupgrade file.
 
 **Stop if a check fails.** A partition named `ubi` instead of `ubi-install` indicates the persistent layout. Factory bad-block positions can vary between units. Save the serial log or `dmesg` output if the chip differs or there are unexplained errors.
 
@@ -103,10 +103,10 @@ Continue only from the verified RAM boot above. Have stable power, an off-device
 1. On the computer, open a second terminal in the same download directory. Leave the file server running. Copy the verified installation image into the served directory.
 
    ```sh
-   cp rb750gl-25.12.7-r2-sysupgrade.bin http/upgrade.bin
+   cp rb750gl-25.12.7-r3-sysupgrade.bin http/upgrade.bin
    ```
 
-2. On the router, download it into RAM and compare the hash with the signed entry for `rb750gl-25.12.7-r2-sysupgrade.bin`.
+2. On the router, download it into RAM and compare the hash with the signed entry for `rb750gl-25.12.7-r3-sysupgrade.bin`.
 
    ```sh
    wget -O /tmp/upgrade.bin http://192.168.1.254:8750/upgrade.bin
@@ -125,14 +125,14 @@ Continue only from the verified RAM boot above. Have stable power, an off-device
 
 ## Upgrade an existing community installation
 
-This path includes Samsung boards running 25.12.7-r1. For a first installation on Toshiba, start with the r2 RAM boot. Back up your configuration off the router, record installed packages and keep serial access available. The **running firmware** supplies the installer, so run the verified standalone NAND check even if the new image includes one. Expect `ubi` on an installed system.
+This path includes Samsung boards running r1 and both supported NAND variants running r2. For a first installation on Toshiba, start with the r3 RAM boot. Back up your configuration off the router, record installed packages and keep serial access available. The **running firmware** supplies the installer, so run the verified standalone NAND check even if the new image includes one. Expect `ubi` on an installed system.
 
 Copy the verified `check-nand.sh` and sysupgrade image to the router as `/tmp/check-nand.sh` and `/tmp/upgrade.bin`. These Linux commands use OpenSSH. Replace the address if you changed the LAN subnet.
 
 ```sh
 router=192.168.1.1
 scp -O check-nand.sh "root@$router:/tmp/check-nand.sh"
-scp -O rb750gl-25.12.7-r2-sysupgrade.bin "root@$router:/tmp/upgrade.bin"
+scp -O rb750gl-25.12.7-r3-sysupgrade.bin "root@$router:/tmp/upgrade.bin"
 ssh "root@$router"
 ```
 
@@ -142,11 +142,15 @@ On the router, run `sha256sum /tmp/check-nand.sh /tmp/upgrade.bin` and compare b
 sh /tmp/check-nand.sh && sysupgrade -T /tmp/upgrade.bin
 ```
 
-If both pass, run `sysupgrade /tmp/upgrade.bin` to upgrade with settings preserved. Reconnect at your existing LAN address. Check that `/etc/apk/repositories.d/distfeeds.list` points to `kmods/25.12.7-r2/packages.adb`. Review saved feed overrides and reinstall optional packages. If your remote access depends on an optional package, arrange local access first.
+If both pass, run `sysupgrade /tmp/upgrade.bin` to upgrade with settings preserved. Reconnect at your existing LAN address. Check that `/etc/apk/repositories.d/distfeeds.list` contains both `packages/25.12.7-r3/packages.adb` and `kmods/25.12.7-r3/packages.adb`. Remove any previously added official `targets/ath79/mikrotik/` feed entries from `/etc/apk/repositories.d/` before running `apk update`. Keep the official mips_24kc feeds and reinstall optional packages. If your remote access depends on an optional package, arrange local access first.
 
 ## Install packages
 
-The community firmware includes the signing key and the [GitHub Pages feed](https://hatramatra.github.io/openwrt-rb750gl/) for its kernel. It also uses official OpenWrt feeds for userspace packages. Connect ether1 to the Internet, check the router's clock and refresh the package lists. This example searches for traffic schedulers.
+The r3 firmware includes the signing key and [GitHub Pages feeds](https://hatramatra.github.io/openwrt-rb750gl/) for target packages and kernel modules. The official OpenWrt mips_24kc feeds supply the remaining applications and libraries.
+
+**Keep the feeds matched to the installed firmware.** The stock target feed carries a different kernel and a version of `yafut` without the RB750GL NAND fixes. On r1 or r2, upgrade the firmware before using the r3 feeds. Use sysupgrade for system updates. Avoid `apk upgrade --available`, which can replace installed packages even at the same version.
+
+Connect ether1 to the Internet, check the router's clock and refresh the package lists. This example searches for traffic schedulers.
 
 ```sh
 apk update
@@ -158,22 +162,24 @@ For example, `apk add kmod-sched-cake` installs the CAKE scheduler module. You c
 <details>
 <summary>Optional offline installation with a local package mirror</summary>
 
-For an isolated network, download and verify `rb750gl-25.12.7-r2-kmods.tar.gz` from the same release. Serve the archive contents from a workstation at 192.168.1.254.
+For an isolated network, download and verify `rb750gl-25.12.7-r3-feeds.tar.gz` from the same release. Serve the archive contents from a workstation at 192.168.1.254.
 
 ```sh
 mkdir -p offline
-tar xzf rb750gl-25.12.7-r2-kmods.tar.gz -C offline
+tar xzf rb750gl-25.12.7-r3-feeds.tar.gz -C offline
 python3 -m http.server 8750 --bind 192.168.1.254 --directory offline
 ```
 
 On the router, use the local mirror for this installation.
 
 ```sh
-feed=http://192.168.1.254:8750/kmods/25.12.7-r2/packages.adb
-apk --no-cache --repositories-file /dev/null -X "$feed" add kmod-sched-cake
+mirror=http://192.168.1.254:8750
+apk --no-cache --repositories-file /dev/null \
+    -X "$mirror/packages/25.12.7-r3/packages.adb" \
+    -X "$mirror/kmods/25.12.7-r3/packages.adb" add kmod-sched-cake
 ```
 
-The archive contains the community feed only. Packages from the official OpenWrt feeds may still need Internet access. Stop the server with Ctrl-C when finished.
+The archive contains both community feeds. Packages from the official OpenWrt feeds may still need Internet access. Stop the server with Ctrl-C when finished.
 
 </details>
 

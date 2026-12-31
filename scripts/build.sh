@@ -9,7 +9,7 @@ test "$(git rev-parse HEAD)" = 9b2171e9c4934faed2e074f9075c26686b55b505
 git apply ../rb750gl.patch
 cp ../feeds.conf .
 ./scripts/feeds update packages luci
-./scripts/feeds install luci-ssl luci-proto-wireguard
+./scripts/feeds install luci-ssl luci-proto-wireguard jool-tools-netfilter
 cp ../build.config .config
 make defconfig
 install -Dm644 ../distfeeds.list files/etc/apk/repositories.d/distfeeds.list

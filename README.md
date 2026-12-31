@@ -2,7 +2,7 @@
 
 Still using a five-port MikroTik RB750GL, or have one sitting in a drawer? This community port lets you run **OpenWrt 25.12.7** on it. You can try the web interface, check the Ethernet ports and inspect the flash from a temporary RAM boot before deciding whether to replace the installed system.
 
-**Experimental community build 25.12.7-r2.** Development builds ran on two RB750GLs, one with each supported NAND type. The exact public images still need hardware testing. This project is independent of MikroTik and OpenWrt.
+**Experimental community build 25.12.7-r3.** Development builds ran on two RB750GLs, one with each supported NAND type. The exact public images still need hardware testing. This project is independent of MikroTik and OpenWrt.
 
 [Installation guide](INSTALL.md) · [Firmware releases](https://github.com/hatramatra/openwrt-rb750gl/releases) · [Build from source](BUILD.md) · [Test coverage](TESTING.md)
 
@@ -10,7 +10,7 @@ Still using a five-port MikroTik RB750GL, or have one sitting in a drawer? This 
 
 Check the **physical label** for **RB750GL**. The RB750, RB750r2 (hEX lite) and RB750Gr3 (hEX) are different devices. Some RB750GL bootloaders report `750Gr3`, so the bootloader name alone can be misleading.
 
-The supported board has an Atheros AR7242 processor, 64 MiB of RAM and five gigabit Ethernet ports. The installer supports **64 MiB Samsung NAND** (`ec:76`) and **128 MiB Toshiba BENAND** (`98 f1 80 15 f2 16 08`). Use the same r2 images for either chip. Run the [NAND check](INSTALL.md#try-openwrt-in-ram) from RAM before installing. Other Toshiba chips can share the first two ID bytes. If the NAND check fails, stop and [report the result](https://github.com/hatramatra/openwrt-rb750gl/issues).
+The supported board has an Atheros AR7242 processor, 64 MiB of RAM and five gigabit Ethernet ports. The installer supports **64 MiB Samsung NAND** (`ec:76`) and **128 MiB Toshiba BENAND** (`98 f1 80 15 f2 16 08`). Use the same r3 images for either chip. Run the [NAND check](INSTALL.md#try-openwrt-in-ram) from RAM before installing. Other Toshiba chips can share the first two ID bytes. If the NAND check fails, stop and [report the result](https://github.com/hatramatra/openwrt-rb750gl/issues).
 
 ## Where should I start?
 
@@ -27,7 +27,7 @@ Look for the two `.bin` files under **Assets** on the [Releases page](https://gi
 - **Ether1** is the DHCP WAN port. It also receives the temporary boot image.
 - **Ether2–5** form the LAN. On a clean install, connect here and open [LuCI over HTTPS](https://192.168.1.1/). Set a root password before connecting upstream.
 - **VLANs** use the AR8327 switch and `swconfig`. Ports in the same VLAN switch traffic in hardware. Routing between VLANs uses the 400 MHz CPU, so expect lower throughput than the gigabit link speed.
-- **Extra packages** install through LuCI or `apk`. The [signed package feed on GitHub Pages](https://hatramatra.github.io/openwrt-rb750gl/) is already configured. With Internet access, run `apk update` and [install the packages you need](INSTALL.md#install-packages).
+- **Extra packages** install through LuCI or `apk`. The [signed target and kernel feeds](https://hatramatra.github.io/openwrt-rb750gl/) are already configured. These include the runtime libraries required by ZeroTier. With Internet access, run `apk update` and [install the packages you need](INSTALL.md#install-packages).
 
 ## Help test another board
 

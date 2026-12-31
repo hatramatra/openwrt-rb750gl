@@ -11,7 +11,11 @@ JOBS=2 ./scripts/build.sh
 bash scripts/test-upgrade.sh openwrt/bin/targets/ath79/mikrotik/*750gl*sysupgrade.bin
 ```
 
-The build script fetches the source, applies the patch and builds both firmware images and all selected kernel packages. Expect a long first build. Files appear in `openwrt/bin/targets/ath79/mikrotik/`. Local builds use a new APK trust root and omit the hosted kernel feed. The official userspace feeds remain enabled. Do not copy lab overlays into the build. Fresh builds have different signing keys and need not be byte-identical.
+The build script fetches the source, applies the patch and builds both firmware images and both package sets. Expect a long first build. Files appear in `openwrt/bin/targets/ath79/mikrotik/`. Local builds use a new APK trust root and omit both hosted community feeds. The official userspace feeds remain enabled. Do not copy lab overlays into the build. Fresh builds have different signing keys and need not be byte-identical.
+
+## Package selection
+
+`target-packages.txt` lists the 179 names from the [25.12.7 ath79/mikrotik index](https://downloads.openwrt.org/releases/25.12.7/targets/ath79/mikrotik/packages/). Build the packages from the patched source tree. The names match the upstream selection while the versions and contents can differ, especially for `kernel`, `base-files` and `yafut`. Optional packages use `=m` so they stay out of the flash image. The target selection includes Jool, which also adds its kernel module. QoSify needs the LLVM BPF toolchain. OpenWrt builds that toolchain if no compatible prebuilt toolchain is present.
 
 ## NAND guard
 
@@ -27,6 +31,6 @@ Keep signing secrets in a backed-up directory outside this repository. Invoke th
 ./scripts/release.sh openwrt
 ```
 
-This checks the firmware and generates the signed feed in `docs/kmods/25.12.7-r2/` plus the release assets in `out/25.12.7-r2/`. For a new feed it verifies input APK indexes, signs individual local copies of the build packages and verifies the resulting files and index. No unsigned package installation is required. Release builds should use a fresh output directory. Never replace a published feed with a different ABI or signing key. Choose a new versioned path for the next release.
+This checks the firmware and generates signed feeds in `docs/packages/25.12.7-r3/` and `docs/kmods/25.12.7-r3/` plus the release assets in `out/25.12.7-r3/`. For a new feed it verifies input APK indexes, signs individual local copies of the build packages and verifies the resulting files and index. No unsigned package installation is required. Release builds should use a fresh output directory. Never replace a published feed with a different ABI or signing key. Choose a new versioned path for the next release.
 
 Keep private keys, backups, logs, lab builds, and build directories outside version control. Review the exact public file list. Publish the source with the corresponding binaries and preserve matching source archives and licensing information. Configure GitHub Pages from main /docs with HTTPS. Verify the served index and a package from a client before announcing the prerelease. Upload the contents of the versioned output directory as release assets against the matching tag. Do not flash GitHub-generated source archives.
