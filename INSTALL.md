@@ -8,12 +8,12 @@
 
 ## Get the files
 
-Open [GitHub Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) and expand **Assets** for `25.12.7-r1`. If the files below are missing, wait for the firmware assets or [build from source](BUILD.md). GitHub's automatic source archives cannot be flashed.
+Open [GitHub Releases](https://github.com/hatramatra/openwrt-rb750gl/releases) and expand **Assets** for `25.12.7-r2`. If the files below are missing, wait for the firmware assets or [build from source](BUILD.md). GitHub's automatic source archives cannot be flashed.
 
 | Download | When to use it |
 | --- | --- |
-| `rb750gl-25.12.7-r1-initramfs-kernel.bin` | First boot over Ethernet. Runs in RAM. |
-| `rb750gl-25.12.7-r1-sysupgrade.bin` | Permanent installation or upgrade. Skip for a RAM-only test. |
+| `rb750gl-25.12.7-r2-initramfs-kernel.bin` | First boot over Ethernet. Runs in RAM. |
+| `rb750gl-25.12.7-r2-sysupgrade.bin` | Permanent installation or upgrade. Skip for a RAM-only test. |
 | `check-nand.sh` | Read-only hardware check for this port. |
 | `SHA256SUMS` and `SHA256SUMS.asc` | Verify the downloads. |
 
@@ -34,7 +34,7 @@ Require a good signature and an `OK` for **each file you intend to use**. The la
 
 ## Try OpenWrt in RAM
 
-You need a Linux computer with Ethernet, dnsmasq, Python 3 and a way to select one-time Ethernet boot in RouterBOOT. This procedure uses a serial console at **115200 baud, 8N1** to verify startup. If you cannot confirm the boot and flash checks, stop before installation.
+You need a Linux computer with Ethernet, dnsmasq, Python 3 and a way to select one-time Ethernet boot in RouterBOOT. A serial console at **115200 baud, 8N1** helps diagnose boot failures. You can also check a successful RAM boot over SSH. If you cannot confirm the boot and flash checks, stop before installation.
 
 ### 1. Serve the RAM image from your computer
 
@@ -43,7 +43,7 @@ Disconnect the router from other networks. Connect your computer directly to **e
 ```sh
 ETH=enxYOURINTERFACE
 mkdir -p tftp http
-cp rb750gl-25.12.7-r1-initramfs-kernel.bin tftp/ram.bin
+cp rb750gl-25.12.7-r2-initramfs-kernel.bin tftp/ram.bin
 cp check-nand.sh http/
 sudo dnsmasq -d -i "$ETH" --bind-interfaces -p 0 --bootp-dynamic \
   --dhcp-range=192.168.1.50,192.168.1.100,4h \
@@ -54,7 +54,7 @@ sudo dnsmasq -d -i "$ETH" --bind-interfaces -p 0 --bootp-dynamic \
 
 Select a one-time Ethernet boot in [RouterBOOT](https://help.mikrotik.com/docs/spaces/ROS/pages/40992878/RouterBOARD) using BOOTP, with NAND on the next boot. On RouterOS the boot device setting is `try-ethernet-once-then-nand`.
 
-Watch for dnsmasq to send `ram.bin` and for the loader banner on serial. A completed transfer alone does not confirm a successful boot. Stop dnsmasq with Ctrl-C and move the cable to **ether2**. Keep the computer's static address. Start the file server on the computer.
+Watch for dnsmasq to send `ram.bin` and, if connected, for the loader banner on serial. A completed transfer alone does not confirm a successful boot. Stop dnsmasq with Ctrl-C and move the cable to **ether2**. Keep the computer's static address. Start the file server on the computer.
 
 ```sh
 python3 -m http.server 8750 --bind 192.168.1.254 --directory http
@@ -62,7 +62,9 @@ python3 -m http.server 8750 --bind 192.168.1.254 --directory http
 
 ### 3. Check the router
 
-On the **router's serial console**, inspect the boot and download the check script.
+On the isolated cable, allow a few minutes for startup. Use the serial console or connect with `ssh root@192.168.1.1`. A fresh RAM boot generates new host keys. Confirm the physical connection before trusting a changed key.
+
+On the router, inspect the boot and download the check script. Confirm `rootfs_type` is `initramfs` before proceeding.
 
 ```sh
 ubus call system board
@@ -78,30 +80,33 @@ Compare the hash with the verified `check-nand.sh` entry in `SHA256SUMS`. Only i
 
 | Check | Expected for a RAM boot |
 | --- | --- |
-| Release | RB750GL community build 25.12.7-r1 |
-| NAND | Samsung `ec:76`, 64 MiB, 16 KiB eraseblocks, 512-byte pages, 16-byte spare area |
+| Release | RB750GL community build 25.12.7-r2 |
+| NAND (either row) | Samsung `ec:76`, 64 MiB, 16 KiB eraseblocks, 512-byte pages, 16-byte spare area |
+| | Toshiba BENAND `98 f1 80 15 f2 16 08`, 128 MiB, 128 KiB eraseblocks, 2048-byte pages, 64-byte spare area |
 | ECC | Hamming RAM self-test passed |
 | Partitions | Protected `booter`, writable `kernel` and `ubi-install` |
 | UBI | No attached `ubi0` device |
 | Check script | `RB750GL NAND driver and partition layout verified.` |
 
-**Stop if a check fails.** A partition named `ubi` instead of `ubi-install` indicates the persistent layout. Factory bad-block positions can vary between units. Save the serial log if the chip differs or there are unexplained errors.
+On Toshiba, the initial Linux scan may warn about weak 1-bit ECC before the driver enables BENAND. Look for `RB750GL Toshiba BENAND NAND, booter protected` and a successful check. The driver validates all seven ID bytes and the script checks for 8-bit ECC per 512 bytes. **Never install r1 on Toshiba.** Use r2 for both the RAM boot and the sysupgrade file.
+
+**Stop if a check fails.** A partition named `ubi` instead of `ubi-install` indicates the persistent layout. Factory bad-block positions can vary between units. Save the serial log or `dmesg` output if the chip differs or there are unexplained errors.
 
 You can now try [LuCI](https://192.168.1.1/) and test LAN ports. **To finish a RAM-only test**, stop the file server, power down and boot from NAND. Changes made in the RAM system disappear on reboot.
 
 ## Install to NAND
 
-Continue only from the verified RAM boot above. Have stable power, serial access, an off-device backup from this unit and a tested recovery method. A settings archive alone cannot restore NAND or RouterOS.
+Continue only from the verified RAM boot above. Have stable power, an off-device backup from this unit and a tested recovery method. Serial access is strongly recommended. A settings archive alone cannot restore NAND or RouterOS.
 
 **Never run the new image through OpenWrt 19.07's sysupgrade.** Its NAND writer expects a different format. Discarding settings or forcing the upgrade cannot fix that mismatch.
 
 1. On the computer, open a second terminal in the same download directory. Leave the file server running. Copy the verified installation image into the served directory.
 
    ```sh
-   cp rb750gl-25.12.7-r1-sysupgrade.bin http/upgrade.bin
+   cp rb750gl-25.12.7-r2-sysupgrade.bin http/upgrade.bin
    ```
 
-2. On the router, download it into RAM and compare the hash with the signed entry for `rb750gl-25.12.7-r1-sysupgrade.bin`.
+2. On the router, download it into RAM and compare the hash with the signed entry for `rb750gl-25.12.7-r2-sysupgrade.bin`.
 
    ```sh
    wget -O /tmp/upgrade.bin http://192.168.1.254:8750/upgrade.bin
@@ -120,14 +125,14 @@ Continue only from the verified RAM boot above. Have stable power, serial access
 
 ## Upgrade an existing community installation
 
-This path is for an existing RB750GL installation of this 25.12.7 port. Back up your configuration off the router, record installed packages and keep serial access available. The **running firmware** supplies the installer, so run the verified standalone NAND check even if the new image includes one. Expect `ubi` on an installed system.
+This path includes Samsung boards running 25.12.7-r1. For a first installation on Toshiba, start with the r2 RAM boot. Back up your configuration off the router, record installed packages and keep serial access available. The **running firmware** supplies the installer, so run the verified standalone NAND check even if the new image includes one. Expect `ubi` on an installed system.
 
 Copy the verified `check-nand.sh` and sysupgrade image to the router as `/tmp/check-nand.sh` and `/tmp/upgrade.bin`. These Linux commands use OpenSSH. Replace the address if you changed the LAN subnet.
 
 ```sh
 router=192.168.1.1
 scp -O check-nand.sh "root@$router:/tmp/check-nand.sh"
-scp -O rb750gl-25.12.7-r1-sysupgrade.bin "root@$router:/tmp/upgrade.bin"
+scp -O rb750gl-25.12.7-r2-sysupgrade.bin "root@$router:/tmp/upgrade.bin"
 ssh "root@$router"
 ```
 
@@ -137,7 +142,7 @@ On the router, run `sha256sum /tmp/check-nand.sh /tmp/upgrade.bin` and compare b
 sh /tmp/check-nand.sh && sysupgrade -T /tmp/upgrade.bin
 ```
 
-If both pass, run `sysupgrade /tmp/upgrade.bin` to upgrade with settings preserved. Reconnect at your existing LAN address. Review saved feed overrides and reinstall optional packages. If your remote access depends on an optional package, arrange local access first.
+If both pass, run `sysupgrade /tmp/upgrade.bin` to upgrade with settings preserved. Reconnect at your existing LAN address. Check that `/etc/apk/repositories.d/distfeeds.list` points to `kmods/25.12.7-r2/packages.adb`. Review saved feed overrides and reinstall optional packages. If your remote access depends on an optional package, arrange local access first.
 
 ## Install packages
 
@@ -153,18 +158,18 @@ For example, `apk add kmod-sched-cake` installs the CAKE scheduler module. You c
 <details>
 <summary>Optional offline installation with a local package mirror</summary>
 
-For an isolated network, download and verify `rb750gl-25.12.7-r1-kmods.tar.gz` from the same release. Serve the archive contents from a workstation at 192.168.1.254.
+For an isolated network, download and verify `rb750gl-25.12.7-r2-kmods.tar.gz` from the same release. Serve the archive contents from a workstation at 192.168.1.254.
 
 ```sh
 mkdir -p offline
-tar xzf rb750gl-25.12.7-r1-kmods.tar.gz -C offline
+tar xzf rb750gl-25.12.7-r2-kmods.tar.gz -C offline
 python3 -m http.server 8750 --bind 192.168.1.254 --directory offline
 ```
 
 On the router, use the local mirror for this installation.
 
 ```sh
-feed=http://192.168.1.254:8750/kmods/25.12.7-r1/packages.adb
+feed=http://192.168.1.254:8750/kmods/25.12.7-r2/packages.adb
 apk --no-cache --repositories-file /dev/null -X "$feed" add kmod-sched-cake
 ```
 

@@ -25,12 +25,12 @@ def verify(b,ram):
     assert dt.startswith(bytes.fromhex('d00dfeed')) and b'mikrotik,routerboard-750gl' in dt and b'bootargs' not in dt
     assert b'mikrotik,rb750gl-nand' in dt and dt.count(b'partition@') == 3 and b'linux,ubi' not in dt
     assert b'builder@buildhost' in kernel
-    assert b'RB750GL NAND, booter protected' in kernel and b'Hamming RAM self-test passed' in kernel
+    assert b'Toshiba BENAND' in kernel and b'booter protected' in kernel and b'Samsung' in kernel and b'Hamming RAM self-test passed' in kernel
     dtc=next(Path('build_dir').glob('target-*/linux-ath79_mikrotik/linux-6*/scripts/dtc/dtc'))
     dts=subprocess.check_output([dtc,'-q','-I','dtb','-O','dts'],input=dt).decode()
     node=dts.split('nand {')[1].split('};')[0]
     assert 'compatible = "fixed-partitions"' in dts
-    for label,offset,size in [('booter',0,0x40000),('kernel',0x40000,0x3c0000),('ubi-install' if ram else 'ubi',0x400000,0x3c00000)]:
+    for label,offset,size in [('booter',0,0x40000),('kernel',0x40000,0x3c0000),('ubi-install' if ram else 'ubi',0x400000,0)]:
      part=dts.split('partition@%x {' % offset)[1].split('};')[0]
      assert 'label = "%s";' % label in part and ('read-only;' in part) == (offset == 0)
      assert [int(s,0) for s in re.search(r'reg = <([^>]+)>',part)[1].split()]==[offset,size]
@@ -46,14 +46,16 @@ def verify(b,ram):
      assert marker in kernel
     print('ELF',len(b),hashlib.sha256(b).hexdigest())
     if not ram:
-        assert len(b)<=3584*1024
+        assert len(b)<=3350528
         return
     return lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(k[k.index(bytes.fromhex('6d00001000ffffffffffffffff')):])
 
 archive=verify(ramfile.read_bytes(),True)
 meta=json.loads(subprocess.check_output([host/'fwtool','-i','-',upgrade]))
+assert meta['rb750gl_benand']==1
 assert meta['compat_version']=='1.1' and 'mikrotik,routerboard-750gl' in meta['new_supported_devices']
 print(meta['version'])
+assert (next(tree.glob('linux-6*/.vermagic'))).read_text().strip()=='1bbbaa922fe90f4fb3d9ac6629c8105f'
 with tarfile.open(upgrade) as t:
     k=t.extractfile('sysupgrade-mikrotik_routerboard-750gl/kernel').read()
     verify(k,False)
@@ -88,13 +90,20 @@ with tempfile.TemporaryDirectory() as d:
     for files in (entries,flash):
         assert files['etc/apk/keys/public-key.pem']==(repo/'public-key.pem').read_bytes()
         assert files['etc/apk/repositories.d/distfeeds.list']==(repo/'distfeeds.list').read_bytes()
-        assert files["etc/rb750gl-release"]==(repo/"rb750gl-release").read_bytes()
+        assert files["etc/rb750gl-release"]==(repo/'rb750gl-release').read_bytes()
         assert files['etc/shadow'].startswith(b'root::')
         assert not any(n.endswith('/authorized_keys') or n.endswith('_host_key') or n.endswith('/private-key.pem') or n=='etc/config/network' for n in files)
         assert not any(b'-----BEGIN ' in data and b'PRIVATE KEY-----' in data for name,data in files.items() if name.startswith('etc/') and not name.startswith('etc/ssl/'))
-    guard=(repo/'check-nand.sh').read_text().split('# The RB750GL driver')[1].split('\nrb750gl_check_nand\n')[0]
-    assert guard.encode() in read('lib/upgrade/platform.sh')
-    assert b'nand' in entries['lib/upgrade/platform.sh']
+    for marker in (b'rb750gl_benand_image',b'kernel readback failed',b'3350528',b'ecc_strength=8',b'bad_blocks=0'):
+        assert marker in entries['lib/upgrade/platform.sh']
+    for tool in ('usr/bin/jsonfilter','usr/bin/fwtool','usr/bin/sha256sum'):
+        assert tool in entries,tool
+    platform=entries['lib/upgrade/platform.sh'].decode()
+    check=(repo/'check-nand.sh').read_text()
+    layout=check[check.index('rb750gl_partition()'):check.index('rb750gl_check_nand()')]
+    assert layout in platform
+    chip_checks=check[check.index('rb750gl_check_nand()'):check.index('bad_blocks=0 ecc_failures=0')]
+    assert chip_checks+'bad_blocks=0 ecc_failures=0' in platform
     assert read('lib/upgrade/platform.sh')==entries['lib/upgrade/platform.sh']
     yafut=read('usr/bin/yafut')
     assert b'Linux Hamming byte order' in yafut and yafut in archive

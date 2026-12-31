@@ -10,6 +10,13 @@ handler=$tree/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
 # Redirect sysfs paths only in this test copy, never in the installer.
 sed "s|/sys/|$tmp/sys/|g" "$handler" > "$tmp/platform.sh"
 source "$tmp/platform.sh"
+sed -e "s|/sys/|$tmp/sys/|g" -e "s|/tmp/sysinfo/board_name|$tmp/board|" check-nand.sh > "$tmp/check"
+echo mikrotik,routerboard-750gl > "$tmp/board"
+fwtool() { "$tree/staging_dir/host/bin/fwtool" "$@"; }
+jsonfilter() {
+    [[ $1 == -s && $3 == -e && $4 == '@.rb750gl_benand' ]] || return 1
+    python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("rb750gl_benand"))' "$2"
+}
 board_name() { echo "$board"; }
 find_mtd_index() { if [[ $1 == "$partition" ]]; then echo 2; fi; }
 find_mtd_part() { [[ $1 == kernel ]] && echo /mock/mtdblock1; }
@@ -17,6 +24,10 @@ nand_do_upgrade() { [[ "$CI_KERNPART" == none && "$CI_UBIPART" == "$partition" ]
 mtd() { exit 72; }
 default_do_upgrade() { exit 73; }
 yafut() {
+    if [[ $* == '-d /mock/mtd1 -r -i kernel -o -' ]]; then
+        cat "${readback:-$tmp/kernel}"
+        return
+    fi
     touch "$tmp/wrote"
     [[ "$*" == "${options}-d /mock/mtd1 -w -i - -o kernel -m 0755" ]] || exit 74
     cmp - "$tmp/kernel" || exit 75
@@ -48,6 +59,7 @@ reject() {
 }
 for partition in ubi-install ubi; do
     fixture 2 name="$partition" offset=4194304 size=62914560 flags=0x400
+    sh "$tmp/check"
     CI_UBIPART=ubi
     platform_check_image "$img"
     [[ $(platform_do_upgrade "$img") == ok ]]
@@ -69,7 +81,29 @@ partition=absent
 if platform_do_upgrade "$img"; then exit 76; fi
 partition=ubi
 if failure=1 platform_do_upgrade "$img"; then exit 77; fi
-board=mikrotik,routerboard-493g
 options=''
+for dir in "$mtdroot"/mtd{0,1,2}; do
+    for field in erasesize=131072 writesize=2048 oobsize=64 ecc_strength=8 ecc_step_size=512; do
+        echo "${field#*=}" > "$dir/${field%%=*}"
+    done
+done
+echo 130023424 > "$mtdroot/mtd2/size"
+for field in bad_blocks ecc_failures; do echo 0 > "$mtdroot/mtd1/$field"; done
+for partition in ubi-install ubi; do
+    echo "$partition" > "$mtdroot/mtd2/name"
+    CI_UBIPART=ubi
+    sh "$tmp/check"
+    platform_check_image "$img"
+    [[ $(platform_do_upgrade "$img") == ok ]]
+done
+for field in bad_blocks ecc_failures; do
+    echo 1 > "$mtdroot/mtd1/$field"
+    reject
+    if sh "$tmp/check" 2>/dev/null; then exit 82; fi
+    echo 0 > "$mtdroot/mtd1/$field"
+done
+if readback=/dev/null platform_do_upgrade "$img"; then exit 83; fi
+( fwtool() { echo '{}'; }; reject )
+board=mikrotik,routerboard-493g
 [[ $(platform_do_upgrade "$img") == ok ]]
 echo 'Passed NAND rejection before write, installer, persistent upgrade, missing partition, kernel failure and RB493G compatibility'

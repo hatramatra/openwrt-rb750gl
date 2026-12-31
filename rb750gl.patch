@@ -1,5 +1,5 @@
 diff --git a/package/utils/yafut/Makefile b/package/utils/yafut/Makefile
-index 42e91ef..e353248 100644
+index 42e91ef..f445da7 100644
 --- a/package/utils/yafut/Makefile
 +++ b/package/utils/yafut/Makefile
 @@ -1,7 +1,7 @@
@@ -7,7 +7,7 @@ index 42e91ef..e353248 100644
  
  PKG_NAME:=yafut
 -PKG_RELEASE:=1
-+PKG_RELEASE:=2
++PKG_RELEASE:=3
  
  PKG_SOURCE_PROTO:=git
  PKG_SOURCE_URL=https://github.com/kempniu/yafut.git
@@ -146,6 +146,23 @@ index 0000000..c972949
 + 	ret = linux_ioctl(ydriver_data->fd, MEMWRITE, &req);
 + 	if (ret < 0) {
 + 		err = util_get_errno();
+diff --git a/package/utils/yafut/patches/101-memread-use-errno.patch b/package/utils/yafut/patches/101-memread-use-errno.patch
+new file mode 100644
+index 0000000..08424de
+--- /dev/null
++++ b/package/utils/yafut/patches/101-memread-use-errno.patch
+@@ -0,0 +1,11 @@
++--- a/src/ydriver_ioctl.c
+++++ b/src/ydriver_ioctl.c
++@@ -148,7 +148,7 @@
++ 	ydriver_debug_hexdump(data, data_len, "data");
++ 	ydriver_debug_hexdump(oob, oob_len, "oob");
++ 
++-	ret = ydriver_ioctl_get_ecc_result(ret, &ecc_result);
+++	ret = ydriver_ioctl_get_ecc_result(err, &ecc_result);
++ 
++ 	if (ecc_result_out) {
++ 		*ecc_result_out = ecc_result;
 diff --git a/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl-initramfs.dts b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl-initramfs.dts
 new file mode 100644
 index 0000000..07ff24b
@@ -161,10 +178,10 @@ index 0000000..07ff24b
 +};
 diff --git a/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts
 new file mode 100644
-index 0000000..632d5b2
+index 0000000..1aabeaf
 --- /dev/null
 +++ b/target/linux/ath79/dts/ar7242_mikrotik_routerboard-750gl.dts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +#include "ar7242.dtsi"
@@ -213,7 +230,8 @@ index 0000000..632d5b2
 +
 +			partition@400000 {
 +				label = "ubi";
-+				reg = <0x400000 0x3c00000>;
++				/* MTDPART_SIZ_FULL covers the remaining 60 or 124 MiB. */
++				reg = <0x400000 0>;
 +			};
 +		};
 +	};
@@ -528,10 +546,10 @@ index 0213e94..a498e2a 100644
  
  	res = lzma_init_props();
 diff --git a/target/linux/ath79/image/mikrotik.mk b/target/linux/ath79/image/mikrotik.mk
-index fa64b08..88bb046 100644
+index fa64b08..8ef9647 100644
 --- a/target/linux/ath79/image/mikrotik.mk
 +++ b/target/linux/ath79/image/mikrotik.mk
-@@ -20,6 +20,25 @@ define Device/mikrotik_routerboard-493g
+@@ -20,6 +20,26 @@ define Device/mikrotik_routerboard-493g
  endef
  TARGET_DEVICES += mikrotik_routerboard-493g
  
@@ -543,6 +561,7 @@ index fa64b08..88bb046 100644
 +  $(Device/mikrotik_nand)
 +  SOC := ar7242
 +  DEVICE_MODEL := RouterBOARD 750GL
++  IMAGE_METADATA := "rb750gl_benand": 1
 +  DEVICE_DTS := ar7242_mikrotik_routerboard-750gl ar7242_mikrotik_routerboard-750gl-initramfs
 +  DEVICE_PACKAGES := -kmod-ath9k -wpad-basic-mbedtls yafut
 +  KERNEL_NAME := vmlinux
@@ -603,41 +622,74 @@ index cdfdb71..a30f88f 100644
  	mikrotik,routerboard-911g-5hpacd|\
  	mikrotik,routerboard-911g-xhpnd|\
 diff --git a/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh b/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
-index 67e8d77..6145126 100644
+index 67e8d77..f76c2be 100644
 --- a/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/ath79/mikrotik/base-files/lib/upgrade/platform.sh
-@@ -25,10 +25,45 @@ platform_check_image_mikrotik_nor() {
+@@ -25,10 +25,78 @@ platform_check_image_mikrotik_nor() {
  	return 0
  }
  
-+# The RB750GL driver registers MTD only after checking Samsung ec:76,
-+# the small-page geometry, the bad block table and the Hamming self-test.
++# The driver checks the chip ID before registering partitions. Require
++# matching geometry on every partition and a protected bootloader.
 +rb750gl_partition() {
 +	local dir="/sys/class/mtd/mtd$1"
 +	local field value
 +
 +	shift
-+	for field in "$@" type=nand erasesize=16384 writesize=512 oobsize=16 \
-+		ecc_strength=1 ecc_step_size=256; do
++	for field in "$@" type=nand; do
 +		read -r value < "$dir/${field%%=*}" || return 1
 +		[ "$value" = "${field#*=}" ] || return 1
 +	done
 +}
 +
-+rb750gl_check_nand() {
++rb750gl_layout() {
 +	local root
 +
 +	[ -d /sys/bus/platform/drivers/ams-delta-nand/nand/mtd/mtd0 ] &&
 +		read -r root < /sys/class/mtd/mtd2/name &&
 +		{ [ "$root" = ubi-install ] || [ "$root" = ubi ]; } &&
 +		[ ! -e /sys/class/mtd/mtd3 ] &&
-+		rb750gl_partition 0 name=booter offset=0 size=262144 flags=0x0 &&
-+		rb750gl_partition 1 name=kernel offset=262144 size=3932160 flags=0x400 &&
-+		rb750gl_partition 2 name="$root" offset=4194304 size=62914560 flags=0x400 &&
-+		return 0
++		rb750gl_partition 0 name=booter offset=0 size=262144 flags=0x0 "$@" &&
++		rb750gl_partition 1 name=kernel offset=262144 size=3932160 flags=0x400 "$@" &&
++		rb750gl_partition 2 name="$root" offset=4194304 flags=0x400 "$@"
++}
 +
-+	echo "RB750GL: unsupported or missing NAND. Expected Samsung ec:76, 64 MiB, 512+16 pages and the protected RouterBOOT layout. Refusing upgrade." >&2
-+	# validate_firmware_image treats 74 as non-forceable.
++# Earlier RB750GL kernels only recognize the Samsung device. Refuse them
++# on BENAND even when a caller tries to force the upgrade.
++rb750gl_benand_image() {
++	local metadata size dir=sysupgrade-mikrotik_routerboard-750gl
++
++	metadata="$(fwtool -q -i - "$1")" || return 1
++	[ "$(jsonfilter -s "$metadata" -e '@.rb750gl_benand')" = 1 ] || return 1
++	# Allow 26 blocks of 63 YAFFS2 data chunks, less two object headers.
++	# Leave four blocks for reservations and garbage collection.
++	size="$(set -o pipefail; tar xOf "$1" "$dir/kernel" | wc -c)" || return 1
++	[ "$size" -gt 0 ] && [ "$size" -le 3350528 ] || return 1
++	size="$(set -o pipefail; tar xOf "$1" "$dir/root" | wc -c)" || return 1
++	[ "$size" -gt 0 ]
++}
++
++rb750gl_check_nand() {
++	local size
++
++	if read -r size < /sys/class/mtd/mtd2/size; then
++		case "$size" in
++		62914560)
++			rb750gl_layout erasesize=16384 writesize=512 oobsize=16 \
++				ecc_strength=1 ecc_step_size=256 && return 0
++			;;
++		130023424)
++			rb750gl_layout erasesize=131072 writesize=2048 oobsize=64 \
++				ecc_strength=8 ecc_step_size=512 &&
++				rb750gl_partition 1 bad_blocks=0 ecc_failures=0 &&
++				rb750gl_benand_image "$1" && return 0
++			echo "RB750GL: check kernel blocks and BENAND image support. Refusing upgrade." >&2
++			return 74
++			;;
++		esac
++	fi
++
++	echo "RB750GL: unsupported, missing or read-only NAND layout. Refusing upgrade." >&2
 +	return 74
 +}
 +
@@ -646,20 +698,30 @@ index 67e8d77..6145126 100644
  
  	case "$board" in
 +	mikrotik,routerboard-750gl)
-+		rb750gl_check_nand
++		rb750gl_check_nand "$1"
 +		return $?
 +		;;
  	mikrotik,routerboard-2011uias-2hnd|\
  	mikrotik,routerboard-493g|\
  	mikrotik,routerboard-911g-5hpacd|\
-@@ -54,6 +89,16 @@ RAMFS_COPY_BIN='yafut'
+@@ -50,10 +118,25 @@ platform_check_image() {
+ 	return 0
+ }
+ 
+-RAMFS_COPY_BIN='yafut'
++RAMFS_COPY_BIN='yafut jsonfilter sha256sum'
  
  platform_do_upgrade_mikrotik_nand() {
  	CI_KERNPART=none
-+	local ecc
++	local ecc="" page_size expected actual
 +	if [ "$(board_name)" = "mikrotik,routerboard-750gl" ]; then
-+		rb750gl_check_nand || return 74
-+		ecc="-H"
++		rb750gl_check_nand "$1" || return 74
++		read -r page_size < /sys/class/mtd/mtd1/writesize || return 74
++		case "$page_size" in
++		512) ecc="-H" ;;
++		2048) ecc="" ;;
++		*) return 74 ;;
++		esac
 +		if [ -n "$(find_mtd_index ubi-install)" ]; then
 +			CI_UBIPART=ubi-install
 +		elif [ -z "$(find_mtd_index ubi)" ]; then
@@ -669,16 +731,26 @@ index 67e8d77..6145126 100644
  
  	local fw_mtd=$(find_mtd_part kernel)
  	fw_mtd="${fw_mtd/block/}"
-@@ -63,7 +108,7 @@ platform_do_upgrade_mikrotik_nand() {
+@@ -63,7 +146,17 @@ platform_do_upgrade_mikrotik_nand() {
  	board_dir=${board_dir%/}
  	[ -n "$board_dir" ] || return
  
 -	tar xf "$1" ${board_dir}/kernel -O | yafut -d "$fw_mtd" -w -i - -o kernel -m 0755 || return
-+	tar xf "$1" ${board_dir}/kernel -O | yafut $ecc -d "$fw_mtd" -w -i - -o kernel -m 0755 || return
++	if [ "$page_size" = 2048 ]; then
++		expected="$(set -o pipefail; tar xf "$1" "${board_dir}/kernel" -O | sha256sum)" || return 1
++	fi
++	tar xf "$1" "${board_dir}/kernel" -O | yafut $ecc -d "$fw_mtd" -w -i - -o kernel -m 0755 || return
++	if [ "$page_size" = 2048 ]; then
++		actual="$(set -o pipefail; yafut -d "$fw_mtd" -r -i kernel -o - | sha256sum)" || return 1
++		[ "$actual" = "$expected" ] || {
++			echo "RB750GL: kernel readback failed. Stopping before UBI changes." >&2
++			return 1
++		}
++	fi
  
  	nand_do_upgrade "$1"
  }
-@@ -73,6 +118,7 @@ platform_do_upgrade() {
+@@ -73,6 +166,7 @@ platform_do_upgrade() {
  
  	case "$board" in
  	mikrotik,routerboard-2011uias-2hnd|\
@@ -700,10 +772,10 @@ index 2c56b72..011596b 100644
  CONFIG_MTD_NAND_ECC=y
 diff --git a/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch b/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch
 new file mode 100644
-index 0000000..4c7fc0b
+index 0000000..1619615
 --- /dev/null
 +++ b/target/linux/ath79/patches-6.12/912-mikrotik-rb750gl-nand-probe.patch
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,394 @@
 +--- a/drivers/mtd/nand/raw/Kconfig
 ++++ b/drivers/mtd/nand/raw/Kconfig
 +@@ -33,8 +33,8 @@
@@ -730,15 +802,19 @@ index 0000000..4c7fc0b
 + 
 + /*
 +  * MTD structure for E3 (Delta)
-+@@ -41,6 +45,7 @@
++@@ -41,6 +45,11 @@
 + 	struct gpio_desc	*gpiod_cle;
 + 	struct gpio_descs	*data_gpiods;
 + 	bool			data_in;
 ++	bool			rb750gl;
+++	bool			readonly;
+++	bool			benand;
+++	int			peak;
+++	int			(*read_hamming)(struct nand_chip *, u8 *, int, int);
 + 	unsigned int		tRP;
 + 	unsigned int		tWP;
 + 	u8			(*io_read)(struct gpio_nand *this);
-+@@ -136,12 +141,119 @@
++@@ -136,6 +145,130 @@
 + 	gpiod_set_value(priv->gpiod_nce, assert);
 + }
 + 
@@ -787,10 +863,9 @@ index 0000000..4c7fc0b
 ++}
 ++#endif
 ++
-++/* Only complete small-page programs and block erases may modify NAND.
-++ * The first 512 pages contain RouterBOOT and must stay read-only.
-++ */
-++static bool rb750gl_allowed(const struct nand_operation *op)
+++/* RouterBOOT occupies the first 256 KiB (128 large or 512 small pages).
+++ * Validate the entire sequence before selecting the chip. */
+++static bool rb750gl_allowed(const struct nand_operation *op, bool benand)
 ++{
 ++	const struct nand_op_instr *i = op->instrs;
 ++	const u8 *row;
@@ -804,6 +879,12 @@ index 0000000..4c7fc0b
 ++				case NAND_CMD_RESET:
 ++				case NAND_CMD_READID:
 ++				case NAND_CMD_READ0:
+++					break;
+++				case NAND_CMD_READSTART:
+++				case 0x7a:
+++					if (!benand)
+++						return false;
+++					break;
 ++				case NAND_CMD_READOOB:
 ++				case NAND_CMD_STATUS:
 ++					break;
@@ -824,10 +905,25 @@ index 0000000..4c7fc0b
 ++
 ++	if (op->ninstrs == 4 && i[0].type == NAND_OP_CMD_INSTR &&
 ++	    i[0].ctx.cmd.opcode == NAND_CMD_ERASE1 &&
-++	    i[1].type == NAND_OP_ADDR_INSTR && i[1].ctx.addr.naddrs == 3 &&
+++	    i[1].type == NAND_OP_ADDR_INSTR && i[1].ctx.addr.naddrs == (benand ? 2 : 3) &&
 ++	    i[2].type == NAND_OP_CMD_INSTR && i[2].ctx.cmd.opcode == NAND_CMD_ERASE2 &&
 ++	    i[3].type == NAND_OP_WAITRDY_INSTR) {
 ++		row = i[1].ctx.addr.addrs;
+++		if (benand)
+++			return !(row[0] & 63) && (row[1] || row[0] >= 128);
+++	} else if (benand) {
+++		/* Two column and two row cycles. Program data and spare
+++		 * together so the chip computes ECC for all four sectors. */
+++		if (op->ninstrs != 5 || i[0].type != NAND_OP_CMD_INSTR ||
+++		    i[0].ctx.cmd.opcode != NAND_CMD_SEQIN ||
+++		    i[1].type != NAND_OP_ADDR_INSTR || i[1].ctx.addr.naddrs != 4 ||
+++		    i[1].ctx.addr.addrs[0] || i[1].ctx.addr.addrs[1] ||
+++		    i[2].type != NAND_OP_DATA_OUT_INSTR || i[2].ctx.data.len != 2112 ||
+++		    i[3].type != NAND_OP_CMD_INSTR || i[3].ctx.cmd.opcode != NAND_CMD_PAGEPROG ||
+++		    i[4].type != NAND_OP_WAITRDY_INSTR)
+++			return false;
+++		row = i[1].ctx.addr.addrs + 2;
+++		return row[1] || row[0] >= 128;
 ++	} else if (op->ninstrs == 6 && i[0].type == NAND_OP_CMD_INSTR &&
 ++		   i[1].type == NAND_OP_CMD_INSTR && i[1].ctx.cmd.opcode == NAND_CMD_SEQIN &&
 ++		   i[2].type == NAND_OP_ADDR_INSTR && i[2].ctx.addr.naddrs == 4 &&
@@ -849,16 +945,18 @@ index 0000000..4c7fc0b
 + static int gpio_nand_exec_op(struct nand_chip *this,
 + 			     const struct nand_operation *op, bool check_only)
 + {
-+ 	struct gpio_nand *priv = nand_get_controller_data(this);
++@@ -143,6 +276,10 @@
 + 	const struct nand_op_instr *instr;
 + 	int ret = 0;
-++
-++	if (priv->rb750gl && !rb750gl_allowed(op))
-++		return -EOPNOTSUPP;
 + 
+++	if (priv->rb750gl && ((op->deassert_wp && priv->readonly) ||
+++			      !rb750gl_allowed(op, priv->benand)))
+++		return -EOPNOTSUPP;
+++
 + 	if (check_only)
 + 		return 0;
-+@@ -184,6 +296,8 @@
++ 
++@@ -184,6 +321,8 @@
 + 
 + 		if (ret)
 + 			break;
@@ -867,8 +965,115 @@ index 0000000..4c7fc0b
 + 	}
 + 
 + 	gpio_nand_ctrl_cs(priv, 0);
-+@@ -217,6 +331,25 @@
++@@ -215,8 +354,140 @@
++ 	return 0;
++ }
 + 
+++#ifdef CONFIG_ATH79
+++/* The four high nibbles identify the sectors, in order. Never count a
+++ * malformed report as a successful correction. */
+++static int rb750gl_decode_status(const u8 *status, struct mtd_ecc_stats *stats)
+++{
+++	unsigned int i, total = 0, peak = 0, failed = 0;
+++
+++	for (i = 0; i < 4; i++) {
+++		unsigned int n = status[i] & 15;
+++
+++		if ((status[i] >> 4) != i || (n > 8 && n != 15))
+++			return -EIO;
+++		if (n == 15) {
+++			failed++;
+++			continue;
+++		}
+++		total += n;
+++		peak = max(peak, n);
+++	}
+++	stats->corrected += total;
+++	stats->failed += failed;
+++	return peak;
+++}
+++
+++/* TC58BVG0S3H: read all sector reports before data output, then return
+++ * to the page cache with 00h. Do not start a second array read. */
+++static int rb750gl_benand_read(struct nand_chip *chip, int page, u8 *data)
+++{
+++	struct mtd_info *mtd = nand_to_mtd(chip);
+++	u8 status[4];
+++	struct nand_op_instr instrs[] = {
+++		NAND_OP_CMD(0x7a, 1000),
+++		NAND_OP_8BIT_DATA_IN(4, status, 0),
+++		NAND_OP_CMD(NAND_CMD_READ0, 1000),
+++	};
+++	struct nand_operation op = NAND_OPERATION(chip->cur_cs, instrs);
+++	int ret;
+++
+++	ret = nand_read_page_op(chip, page, data ? 0 : mtd->writesize, NULL, 0);
+++	if (ret)
+++		return ret;
+++	ret = gpio_nand_exec_op(chip, &op, false);
+++	if (ret)
+++		return ret;
+++	if (data) {
+++		ret = nand_read_data_op(chip, data, mtd->writesize, false, false);
+++		if (ret)
+++			return ret;
+++	}
+++	ret = nand_read_data_op(chip, chip->oob_poi, mtd->oobsize, false, false);
+++	if (ret)
+++		return ret;
+++	return rb750gl_decode_status(status, &mtd->ecc_stats);
+++}
+++
+++static int rb750gl_read_oob(struct nand_chip *chip, int page)
+++{
+++	return rb750gl_benand_read(chip, page, NULL);
+++}
+++
+++/* The software Hamming reader expects zero on a successful raw read.
+++ * Preserve the on-die result across its callback under the NAND lock. */
+++static int rb750gl_read_raw(struct nand_chip *chip, u8 *buf, int oob, int page)
+++{
+++	struct gpio_nand *priv = nand_get_controller_data(chip);
+++	int ret = rb750gl_benand_read(chip, page, buf);
+++
+++	if (ret < 0)
+++		return ret;
+++	priv->peak = ret;
+++	return 0;
+++}
+++
+++static int rb750gl_read_page(struct nand_chip *chip, u8 *buf, int oob, int page)
+++{
+++	struct gpio_nand *priv = nand_get_controller_data(chip);
+++	int ret = priv->read_hamming(chip, buf, oob, page);
+++
+++	return ret < 0 ? ret : max(ret, priv->peak);
+++}
+++
+++/* Linux marks a failing block by writing byte zero of the spare area.
+++ * Convert only that request into a complete BENAND page program. */
+++static int rb750gl_write_marker(struct nand_chip *chip, int page)
+++{
+++	u8 *buf;
+++
+++	if ((page & 63) > 1 || chip->oob_poi[0] ||
+++	    memchr_inv(chip->oob_poi + 1, 0xff, 63))
+++		return -EOPNOTSUPP;
+++	buf = nand_get_data_buf(chip);
+++	memset(buf, 0xff, 2048);
+++	return nand_monolithic_write_page_raw(chip, buf, 1, page);
+++}
+++
+++static bool rb750gl_toshiba(struct nand_chip *chip, struct mtd_info *mtd)
+++{
+++	static const u8 id[] = { 0x98, 0xf1, 0x80, 0x15, 0xf2, 0x16, 0x08 };
+++
+++	return chip->id.len == sizeof(id) && !memcmp(chip->id.data, id, sizeof(id)) &&
+++	       mtd->size == SZ_128M && mtd->erasesize == SZ_128K &&
+++	       mtd->writesize == 2048 && mtd->oobsize == 64 && !chip->badblockpos;
+++}
+++#endif
+++
 + static int gpio_nand_attach_chip(struct nand_chip *chip)
 + {
 ++#ifdef CONFIG_ATH79
@@ -876,24 +1081,32 @@ index 0000000..4c7fc0b
 ++	struct mtd_info *mtd = nand_to_mtd(chip);
 ++
 ++	if (priv->rb750gl) {
-++		if (chip->id.data[0] != 0xec || chip->id.data[1] != 0x76 ||
+++		priv->benand = rb750gl_toshiba(chip, mtd);
+++		if (!priv->benand && (chip->id.data[0] != 0xec || chip->id.data[1] != 0x76 ||
 ++		    mtd->size != SZ_64M || mtd->erasesize != SZ_16K ||
 ++		    mtd->writesize != 512 || mtd->oobsize != 16 ||
-++		    chip->badblockpos != 5 || !rb750gl_idle(mtd->dev.parent))
+++		    chip->badblockpos != 5))
+++			return -ENODEV;
+++		if (priv->benand && (chip->options & NAND_ROW_ADDR_3))
+++			return -ENODEV;
+++		if (!rb750gl_idle(mtd->dev.parent))
 ++			return -ENODEV;
 ++
+++		if (priv->readonly)
+++			chip->options |= NAND_ROM;
 ++		chip->options |= NAND_NO_SUBPAGE_WRITE;
 ++		chip->bbt_options &= ~NAND_BBT_USE_FLASH;
 ++		chip->ecc.algo = NAND_ECC_ALGO_HAMMING;
 ++		chip->ecc.read_page_raw = nand_monolithic_read_page_raw;
 ++		chip->ecc.write_page_raw = nand_monolithic_write_page_raw;
-++		mtd_set_ooblayout(mtd, &mikrotik_nand_ecclayout_ops);
+++		if (!priv->benand)
+++			mtd_set_ooblayout(mtd, &mikrotik_nand_ecclayout_ops);
 ++	}
 ++#endif
 + 	if (chip->ecc.engine_type == NAND_ECC_ENGINE_TYPE_SOFT &&
 + 	    chip->ecc.algo == NAND_ECC_ALGO_UNKNOWN)
 + 		chip->ecc.algo = NAND_ECC_ALGO_HAMMING;
-+@@ -376,10 +509,36 @@
++@@ -376,11 +647,53 @@
 + 	 */
 + 	this->ecc.engine_type = NAND_ECC_ENGINE_TYPE_SOFT;
 + 
@@ -903,17 +1116,17 @@ index 0000000..4c7fc0b
 ++		if (!priv->data_gpiods || priv->data_gpiods->ndescs != 8 ||
 ++		    !priv->gpiod_nce || !priv->gpiod_nre || !priv->gpiod_rdy)
 ++			return -EINVAL;
-++		dev_info(&pdev->dev, "RB750GL NAND, booter protected\n");
+++		priv->readonly = of_property_read_bool(pdev->dev.of_node, "read-only");
 ++	}
 ++
 + 	/* Scan to find existence of the device */
 + 	err = nand_scan(this, 1);
 + 	if (err)
 + 		return err;
-++
++ 
 ++#ifdef CONFIG_ATH79
 ++	if (priv->rb750gl) {
-++		if (!(mtd->flags & MTD_WRITEABLE) || !this->bbt ||
+++		if (!!(mtd->flags & MTD_WRITEABLE) == priv->readonly || !this->bbt ||
 ++		    !rb750gl_idle(&pdev->dev)) {
 ++			err = -EIO;
 ++			goto err_nand_cleanup;
@@ -923,14 +1136,31 @@ index 0000000..4c7fc0b
 ++			dev_err(&pdev->dev, "Hamming RAM self-test failed (%d)\n", err);
 ++			goto err_nand_cleanup;
 ++		}
+++		if (priv->benand) {
+++			/* Retain legacy Hamming bytes. Report hardware correction
+++			 * strength to MTD and route partial reads through full pages. */
+++			this->options &= ~NAND_SUBPAGE_READ;
+++			priv->read_hamming = this->ecc.read_page;
+++			this->ecc.read_page = rb750gl_read_page;
+++			this->ecc.read_page_raw = rb750gl_read_raw;
+++			this->ecc.read_oob = rb750gl_read_oob;
+++			this->ecc.write_oob = rb750gl_write_marker;
+++			mtd->ecc_strength = 8;
+++			mtd->ecc_step_size = 512;
+++			mtd->bitflip_threshold = 6;
+++		}
+++		dev_info(&pdev->dev, "RB750GL %s NAND, %s\n",
+++			 priv->benand ? "Toshiba BENAND" : "Samsung",
+++			 priv->readonly ? "read-only" : "booter protected");
 ++		dev_info(&pdev->dev, "Hamming RAM self-test passed, %u bad blocks\n",
 ++			 mtd->ecc_stats.badblocks);
 ++	}
 ++#endif
-+ 
+++
 + 	/* Register the partitions */
 + 	err = mtd_device_register(mtd, partitions, num_partitions);
-+@@ -414,6 +573,9 @@
++ 	if (err)
++@@ -414,6 +727,9 @@
 + 
 + #ifdef CONFIG_OF
 + static const struct of_device_id gpio_nand_of_id_table[] = {

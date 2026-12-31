@@ -1,17 +1,25 @@
-# Test coverage for 25.12.7-r1
+# Test coverage for 25.12.7-r2
 
-These checks were performed on the release artifacts before hardware testing.
+## Hardware
 
-- Both image payloads were unpacked. They contain the expected device trees, RAM and persistent partition labels, kernel argument loader, patched YAFFS utility, protected booter, installer guard, release feed and public key. Neither image contains a configured network, SSH authorized keys or WireGuard setup. Clean installs require a new password.
-- A host C harness compiled the ID and operation predicates from the patched Linux driver. It tested all 65,536 two-byte IDs with the expected geometry, representative geometry mismatches and the write boundaries across all 131,072 NAND pages.
-- A mock platform upgrade exercised RAM and persistent layouts, missing and malformed attributes, extra partitions, missing driver, writer failure and the unrelated RB493G path. Rejection cases returned 74 without invoking the mock writer.
-- An independent signature check passed for SHA256SUMS. The offline feed matched the staged static site. All 1,060 APK files and the index verified. With the firmware's extracted installed database and trusted keys, APK resolved the optional WireGuard and CAKE packages from a local HTTP server without the official feeds. Selected downloads verified.
-- The live GitHub Pages index matched the staged index byte for byte. Using the firmware trust store, APK downloaded and verified five packages from the live feed on a workstation.
-- No physical boot or write has been tested with these exact public images. The simulations cannot diagnose electrical differences or validate NAND durability.
+Development builds ran on two RB750GLs. The Samsung 64 MiB board ran r1 and passed the dual-driver read-only test. The Toshiba 128 MiB board completed a clean installation from RAM, a power cycle and a settings-preserving reinstall of the same dual-NAND test build. The kernel and SquashFS matched the input files, the bootloader hash stayed unchanged and no uncorrectable ECC errors were recorded. The reinstall preserved the hostname, network, firewall and SSH host keys.
+
+The exact r2 release images still need hardware testing, including an r1-to-r2 upgrade on Samsung. These results cover one unit per chip. They do not establish NAND durability or recovery after an interrupted write.
+
+## Release checks
+
+The r2 persistent kernel matched the kernel tested on Toshiba byte for byte. The previous r1 platform handler accepted the r2 archive with simulated Samsung partitions. File-backed YAFFS tests recovered the exact kernel after repeated installs on both geometries and after retrying an interrupted Toshiba installation. A simulated readback mismatch stopped before UBI changes. These tests used copies of flash data. A real interruption can leave an unbootable kernel requiring TFTP recovery.
+
+The signed offline archive matched the staged Pages feed. The following checks run during release preparation.
+
+- Inspect both firmware payloads, device trees, protected booter, installer, release label, package feed and trust key.
+- Compile the driver checks on the host and exercise all 131,072 Samsung and 65,536 Toshiba page addresses, including the protected boot area and bad-block markers.
+- Run the platform handler with mock flash devices. Check both layouts, refusal of unsupported images on Toshiba, kernel readback failure and the RB493G path.
+- Verify the signed package index, all 1,060 packages, kernel dependencies and release checksums.
 
 ## Performance
 
-Sustained `iperf3` measurements on one RB750GL running this community build:
+Sustained `iperf3` measurements on one RB750GL running an earlier build of this port.
 
 - **LAN switching:** nearly 1 Gbit/s between two LAN ports. The endpoints were laptops connected to ether2 and ether3. This measures switching between LAN ports, not routed throughput.
 - **Internet traffic with software flow offloading:** over 400 Mbit/s, reaching about 500 Mbit/s in one direction. The peer was on the upstream network.

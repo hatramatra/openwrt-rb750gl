@@ -2,7 +2,7 @@
 
 Still using a five-port MikroTik RB750GL, or have one sitting in a drawer? This community port lets you run **OpenWrt 25.12.7** on it. You can try the web interface, check the Ethernet ports and inspect the flash from a temporary RAM boot before deciding whether to replace the installed system.
 
-**Experimental community build 25.12.7-r1.** Earlier builds ran on one RB750GL. The exact public images still need hardware testing. This project is independent of MikroTik and OpenWrt.
+**Experimental community build 25.12.7-r2.** Development builds ran on two RB750GLs, one with each supported NAND type. The exact public images still need hardware testing. This project is independent of MikroTik and OpenWrt.
 
 [Installation guide](INSTALL.md) · [Firmware releases](https://github.com/hatramatra/openwrt-rb750gl/releases) · [Build from source](BUILD.md) · [Test coverage](TESTING.md)
 
@@ -10,7 +10,7 @@ Still using a five-port MikroTik RB750GL, or have one sitting in a drawer? This 
 
 Check the **physical label** for **RB750GL**. The RB750, RB750r2 (hEX lite) and RB750Gr3 (hEX) are different devices. Some RB750GL bootloaders report `750Gr3`, so the bootloader name alone can be misleading.
 
-The supported board has an Atheros AR7242 processor, 64 MiB of RAM and five gigabit Ethernet ports. The installer currently supports **64 MiB Samsung NAND with ID `ec:76`**. The serial log shows the chip ID during the RAM test. If the NAND check fails, stop and [report the result](https://github.com/hatramatra/openwrt-rb750gl/issues).
+The supported board has an Atheros AR7242 processor, 64 MiB of RAM and five gigabit Ethernet ports. The installer supports **64 MiB Samsung NAND** (`ec:76`) and **128 MiB Toshiba BENAND** (`98 f1 80 15 f2 16 08`). Use the same r2 images for either chip. Run the [NAND check](INSTALL.md#try-openwrt-in-ram) from RAM before installing. Other Toshiba chips can share the first two ID bytes. If the NAND check fails, stop and [report the result](https://github.com/hatramatra/openwrt-rb750gl/issues).
 
 ## Where should I start?
 

@@ -4,7 +4,7 @@ set -euo pipefail
 tree=$(realpath "${1:-openwrt}")
 cd "$(dirname "$0")/.."
 repo=$PWD
-tag=25.12.7-r1
+tag=25.12.7-r2
 target=$tree/bin/targets/ath79/mikrotik
 imgs=$target/openwrt-ath79-mikrotik-mikrotik_routerboard-750gl
 feed=docs/kmods/$tag

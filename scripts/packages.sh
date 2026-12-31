@@ -10,7 +10,7 @@ src=$PWD/bin/targets/ath79/mikrotik/packages
 kernel=( "$src"/kernel-*.apk )
 [[ ${#kernel[@]} == 1 && -f ${kernel[0]} ]]
 version=$(basename "${kernel[0]}" .apk)
-out=$root/docs/kmods/25.12.7-r1
+out=$root/docs/kmods/25.12.7-r2
 cmp public-key.pem "$root/public-key.pem"
 mkdir -p "$root/docs/kmods" "$root/out"
 [[ ! -e $out ]] || { echo "Already published $out" >&2; exit 1; }
