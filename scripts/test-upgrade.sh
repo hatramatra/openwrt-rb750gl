@@ -14,8 +14,8 @@ sed -e "s|/sys/|$tmp/sys/|g" -e "s|/tmp/sysinfo/board_name|$tmp/board|" check-na
 echo mikrotik,routerboard-750gl > "$tmp/board"
 fwtool() { "$tree/staging_dir/host/bin/fwtool" "$@"; }
 jsonfilter() {
-    [[ $1 == -s && $3 == -e && $4 == '@.rb750gl_benand' ]] || return 1
-    python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("rb750gl_benand"))' "$2"
+    [[ $1 == -s && $3 == -e && $4 == "@.$expected_marker" ]] || return 1
+    python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$2" "${4#@.}"
 }
 board_name() { echo "$board"; }
 find_mtd_index() { if [[ $1 == "$partition" ]]; then echo 2; fi; }
@@ -82,28 +82,38 @@ if platform_do_upgrade "$img"; then exit 76; fi
 partition=ubi
 if failure=1 platform_do_upgrade "$img"; then exit 77; fi
 options=''
-for dir in "$mtdroot"/mtd{0,1,2}; do
-    for field in erasesize=131072 writesize=2048 oobsize=64 ecc_strength=8 ecc_step_size=512; do
-        echo "${field#*=}" > "$dir/${field%%=*}"
+for expected_marker in rb750gl_benand rb750gl_toshiba_raw; do
+    if [[ $expected_marker == rb750gl_benand ]]; then
+        strength=8 step=512
+    else
+        strength=1 step=256
+    fi
+    for dir in "$mtdroot"/mtd{0,1,2}; do
+        for field in erasesize=131072 writesize=2048 oobsize=64 ecc_strength=$strength ecc_step_size=$step; do
+            echo "${field#*=}" > "$dir/${field%%=*}"
+        done
     done
-done
-echo 130023424 > "$mtdroot/mtd2/size"
-for field in bad_blocks ecc_failures; do echo 0 > "$mtdroot/mtd1/$field"; done
-for partition in ubi-install ubi; do
-    echo "$partition" > "$mtdroot/mtd2/name"
-    CI_UBIPART=ubi
-    sh "$tmp/check"
-    platform_check_image "$img"
-    [[ $(platform_do_upgrade "$img") == ok ]]
-done
-for field in bad_blocks ecc_failures; do
-    echo 1 > "$mtdroot/mtd1/$field"
+    echo 130023424 > "$mtdroot/mtd2/size"
+    for field in bad_blocks ecc_failures; do echo 0 > "$mtdroot/mtd1/$field"; done
+    for partition in ubi-install ubi; do
+        echo "$partition" > "$mtdroot/mtd2/name"
+        CI_UBIPART=ubi
+        sh "$tmp/check"
+        platform_check_image "$img"
+        [[ $(platform_do_upgrade "$img") == ok ]]
+    done
+    for field in bad_blocks ecc_failures; do
+        echo 1 > "$mtdroot/mtd1/$field"
+        reject
+        if sh "$tmp/check" 2>/dev/null; then exit 82; fi
+        echo 0 > "$mtdroot/mtd1/$field"
+    done
+    if readback=/dev/null platform_do_upgrade "$img"; then exit 83; fi
+    ( fwtool() { echo '{}'; }; reject )
+    echo 4 > "$mtdroot/mtd0/ecc_strength"
     reject
-    if sh "$tmp/check" 2>/dev/null; then exit 82; fi
-    echo 0 > "$mtdroot/mtd1/$field"
+    if sh "$tmp/check" 2>/dev/null; then exit 84; fi
 done
-if readback=/dev/null platform_do_upgrade "$img"; then exit 83; fi
-( fwtool() { echo '{}'; }; reject )
 board=mikrotik,routerboard-493g
 [[ $(platform_do_upgrade "$img") == ok ]]
 echo 'Passed NAND rejection before write, installer, persistent upgrade, missing partition, kernel failure and RB493G compatibility'

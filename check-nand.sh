@@ -27,25 +27,34 @@ rb750gl_layout() {
 }
 
 rb750gl_check_nand() {
-	local size
+	local size marker
 
-	if read -r size < /sys/class/mtd/mtd2/size; then
+	if [ -r /sys/class/mtd/mtd2/size ] && read -r size < /sys/class/mtd/mtd2/size; then
 		case "$size" in
 		62914560)
 			rb750gl_layout erasesize=16384 writesize=512 oobsize=16 \
 				ecc_strength=1 ecc_step_size=256 && return 0
 			;;
 		130023424)
-			rb750gl_layout erasesize=131072 writesize=2048 oobsize=64 \
-				ecc_strength=8 ecc_step_size=512 &&
-				rb750gl_partition 1 bad_blocks=0 ecc_failures=0 && return 0
-			echo "RB750GL: check kernel blocks and BENAND geometry. Refusing upgrade." >&2
+			if rb750gl_layout erasesize=131072 writesize=2048 oobsize=64 \
+				ecc_strength=8 ecc_step_size=512; then
+				marker=rb750gl_benand
+			elif rb750gl_layout erasesize=131072 writesize=2048 oobsize=64 \
+				ecc_strength=1 ecc_step_size=256; then
+				marker=rb750gl_toshiba_raw
+			else
+				echo "RB750GL: unsupported Toshiba geometry or ECC. Refusing upgrade." >&2
+				return 74
+			fi
+			rb750gl_partition 1 bad_blocks=0 ecc_failures=0 &&
+				return 0
+			echo "RB750GL: check kernel blocks and ECC failures ($marker). Refusing upgrade." >&2
 			return 74
 			;;
 		esac
 	fi
 
-	echo "RB750GL: unsupported, missing or read-only NAND layout. Refusing upgrade." >&2
+	echo "RB750GL: unsupported, missing or read-only NAND layout. Check dmesg for the full NAND ID. Refusing upgrade." >&2
 	return 74
 }
 

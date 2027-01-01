@@ -1,21 +1,25 @@
-# Test coverage for 25.12.7-r3
+# Test coverage for 25.12.7-r4
 
 ## Hardware
 
-Development builds ran on two RB750GLs. The Samsung 64 MiB board ran r1 and passed the dual-driver read-only test. The Toshiba 128 MiB board completed a clean installation from RAM, a power cycle and a settings-preserving reinstall of the same dual-NAND test build. The kernel and SquashFS matched the input files, the bootloader hash stayed unchanged and no uncorrectable ECC errors were recorded. The reinstall preserved the hostname, network, firewall and SSH host keys.
+Development builds ran on three RB750GLs, one per NAND variant. The Samsung 64 MiB unit ran r1 and passed a read-only test with the dual-NAND driver. The Toshiba BENAND unit passed a clean installation, cold boot and settings-preserving reinstall with the dual-NAND build.
 
-The r3 release images still need hardware testing on both NAND variants. These results cover one unit per chip. They do not establish NAND durability or recovery after an interrupted write.
+The Toshiba raw SLC unit passed the same sequence with the three-chip development build. The installer rejected r3 before writing. After installation and reinstall, kernel and SquashFS readback matched the image, the bootloader data stayed unchanged and all 992 UBI eraseblocks were healthy. The reinstall preserved the test hostname, network, firewall and three SSH host keys.
+
+The exact r4 release images still need hardware testing. These tests do not establish NAND durability or recovery after a real power interruption during installation.
 
 ## Release checks
 
-The r3 persistent kernel and firmware package manifest matched r2 byte for byte. The r1 platform handler accepted the r3 archive with simulated Samsung partitions. File-backed YAFFS tests recovered the exact kernel after repeated installs on both geometries and after retrying an interrupted Toshiba installation. A simulated readback mismatch stopped before UBI changes. A real interruption can leave an unbootable kernel requiring TFTP recovery.
+The r4 persistent kernel matched the kernel tested on the raw SLC router byte for byte. The r1, r2 and r3 platform handlers accepted the r4 archive on simulated layouts supported by each release.
 
-All 179 target package names matched the signed OpenWrt target index. Only `kernel`, `base-files` and `yafut` differed in version. Each target package resolved individually. ZeroTier, WireGuard and CAKE also resolved together. With the application indexes used for this test, a simulated upgrade selected 13 LuCI updates. Adding `--available` selected another 11 same-version replacements. Both simulations kept the installed RB750GL kernel, modules, base files and patched YAFFS utility. The indexes can change over time.
+File-backed YAFFS tests cover repeated installs on all three NAND variants and interrupted-write retries on both Toshiba chips. A simulated kernel readback mismatch stopped the installer before UBI changes. A real interruption can leave an unbootable kernel requiring TFTP recovery.
+
+All 179 target packages resolved individually. ZeroTier, WireGuard and CAKE resolved together. Simulated upgrades with and without `--available` retained the RB750GL kernel, modules, base files and patched YAFFS utility. The official application indexes can change over time.
 
 The signed offline archive matched the staged Pages feeds. The following checks run during release preparation.
 
 - Inspect both firmware payloads, device trees, protected booter, installer, release label, package feed and trust key.
-- Compile the driver checks on the host and exercise all 131,072 Samsung and 65,536 Toshiba page addresses, including the protected boot area and bad-block markers.
+- Compile the driver checks on the host and exercise all 131,072 Samsung and 65,536 page addresses on each Toshiba variant, including the protected boot area and bad-block markers.
 - Run the platform handler with mock flash devices. Check both layouts, refusal of unsupported images on Toshiba, kernel readback failure and the RB493G path.
 - Verify both signed indexes, 179 target packages, 1,057 kernel modules, four optional WireGuard support packages and the release checksums.
 

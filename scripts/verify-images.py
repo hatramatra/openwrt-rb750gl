@@ -25,6 +25,7 @@ def verify(b,ram):
     assert dt.startswith(bytes.fromhex('d00dfeed')) and b'mikrotik,routerboard-750gl' in dt and b'bootargs' not in dt
     assert b'mikrotik,rb750gl-nand' in dt and dt.count(b'partition@') == 3 and b'linux,ubi' not in dt
     assert b'builder@buildhost' in kernel
+    assert b'Toshiba raw SLC' in kernel and b'RB750GL NAND ID' in kernel
     assert b'Toshiba BENAND' in kernel and b'booter protected' in kernel and b'Samsung' in kernel and b'Hamming RAM self-test passed' in kernel
     dtc=next(Path('build_dir').glob('target-*/linux-ath79_mikrotik/linux-6*/scripts/dtc/dtc'))
     dts=subprocess.check_output([dtc,'-q','-I','dtb','-O','dts'],input=dt).decode()
@@ -52,7 +53,7 @@ def verify(b,ram):
 
 archive=verify(ramfile.read_bytes(),True)
 meta=json.loads(subprocess.check_output([host/'fwtool','-i','-',upgrade]))
-assert meta['rb750gl_benand']==1
+assert meta['rb750gl_benand']==meta['rb750gl_toshiba_raw']==1
 assert meta['compat_version']=='1.1' and 'mikrotik,routerboard-750gl' in meta['new_supported_devices']
 print(meta['version'])
 assert (next(tree.glob('linux-6*/.vermagic'))).read_text().strip()=='1bbbaa922fe90f4fb3d9ac6629c8105f'
@@ -94,7 +95,7 @@ with tempfile.TemporaryDirectory() as d:
         assert files['etc/shadow'].startswith(b'root::')
         assert not any(n.endswith('/authorized_keys') or n.endswith('_host_key') or n.endswith('/private-key.pem') or n=='etc/config/network' for n in files)
         assert not any(b'-----BEGIN ' in data and b'PRIVATE KEY-----' in data for name,data in files.items() if name.startswith('etc/') and not name.startswith('etc/ssl/'))
-    for marker in (b'rb750gl_benand_image',b'kernel readback failed',b'3350528',b'ecc_strength=8',b'bad_blocks=0'):
+    for marker in (b'rb750gl_toshiba_image',b'rb750gl_toshiba_raw',b'kernel readback failed',b'3350528',b'ecc_strength=8',b'bad_blocks=0'):
         assert marker in entries['lib/upgrade/platform.sh']
     for tool in ('usr/bin/jsonfilter','usr/bin/fwtool','usr/bin/sha256sum'):
         assert tool in entries,tool
